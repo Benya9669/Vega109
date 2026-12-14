@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vega SU-109 · 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e6e5e1;color:#242b2c;font:16px Arial,sans-serif}
+main{background:radial-gradient(ellipse at 42% 34%,#fdfcf8,#e6e5e1 64%,#c9cbca);min-height:100dvh;display:flex;flex-direction:column;justify-content:space-between}
+header,footer{margin:0 5vw;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:3.6vh 0}
+h1{font:700 clamp(27px,4vw,48px) Georgia,serif;letter-spacing:-.05em;margin:0}
+small{display:block;color:#596365;font:600 12px Arial;letter-spacing:.11em}
+h1 span{font:400 .56em Arial;letter-spacing:.02em;margin-left:.4em}
+button{color:inherit;background:#f8f8f5aa;border:1px solid #2224;border-radius:4px;padding:12px 18px;font:600 14px Arial;cursor:pointer}
+button[aria-pressed=true]{background:#263034;color:white}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+figure{margin:0;position:relative;min-height:340px;flex:1}
+canvas{width:100%;height:100%;position:absolute;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+footer{border-top:1px solid #232c2e33;font-size:14px}
+@media(max-width:600px){button{padding:10px;font-size:12px}}
+</style>
+<main>
+<header><div><h1>Vega <span>SU-109</span></h1><small>STEREO NETWORK PLAYER</small></div>
+<nav><button data-view="main" aria-pressed="true">Корпус</button><button data-view="front">Фасад</button><button data-view="oled">OLED</button><button data-view="back">Сзади</button><button data-view="open">Сборка</button></nav></header>
+<figure><canvas aria-label="Интерактивная модель Vega SU-109"></canvas></figure>
+<footer><strong>150 × 84 × 40,4 мм</strong><span>Orange Pi Zero 2W　 /　 SSD1306 · 0,96″ · R2</span><span id="hint">Поверните мышью или пальцем</span></footer>
+</main><script src="geometry.js"></script><script src="viewer.js"></script></html>

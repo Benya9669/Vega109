@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Make a quiet stereo test pair or compare it against a digital loopback WAV."""
+import argparse
+import random
+import sys
+import wave
+from pathlib import Path
+
+
+def pattern(rate: int, width: int) -> bytes:
+    # Deterministic independent channels, below -30 dBFS. Never play automatically.
+    rng = random.Random(109)
+    span = 1 << (width * 8 - 6)
+    return b"".join(rng.randrange(-span, span).to_bytes(width, "little", signed=True)
+                    for _ in range(4 * rate))
+
+
+def single(path: Path, rate: int, width: int, data: bytes) -> None:
+    with path.open("xb") as file, wave.open(file, "wb") as track:
+        track.setparams((2, width, rate, 0, "NONE", "not compressed"))
+        track.writeframes(data)
+
+
+def create(folder: Path, rate: int, width: int, data: bytes) -> None:
+    folder.mkdir(parents=True, exist_ok=False)
+    for n in range(2):
+        single(folder / f"vega-{n+1}.wav", rate, width, data[n * len(data) // 2:(n+1) * len(data) // 2])
+    print(f"Созданы две дорожки по одной секунде в {folder}")
+
+
+def check(recording: Path, rate: int, width: int, data: bytes) -> int:
+    with wave.open(str(recording), "rb") as wav:
+        size = wav.getsampwidth()
+        if (wav.getnchannels(), wav.getframerate()) != (2, rate) or not width <= size <= 4:
+            raise ValueError("Нужен стерео PCM WAV исходной частоты с разрядностью не ниже исходной")
+        if not 2*rate <= wav.getnframes() <= 30*rate:
+            raise ValueError("Выберите фрагмент записи от 2 до 30 секунд")
+        samples = wav.readframes(wav.getnframes())
+        if len(samples) != 2 * size * wav.getnframes():
+            raise ValueError("Запись оборвана")
+    frame = size * 2
+    if width < size:
+        # Wider integer containers are allowed only with zero low-order padding.
+        padded = bytearray(len(data) // width * size)
+        for i in range(width):
+            padded[size-width+i::size] = data[i::width]
+        data = bytes(padded)
+    offset = samples.find(data)
+    while offset >= 0 and offset % frame:
+        offset = samples.find(data, offset+1)
+    if offset >= 0:
+        print(f"PCM совпал побитово, разрыва на границе нет. Стереокадров {len(data)//frame}, смещение {offset//frame}.")
+        return 0
+    first = samples.find(data[:128 * frame])
+    if first < 0 or first % frame:
+        print("Начальные отсчёты не совпали. Проверьте уровни, формат и начало записи.")
+        return 1
+    boundary = len(data) // 2
+    second = samples.find(data[boundary:boundary+128 * frame])
+    if second >= 0 and not second % frame:
+        print(f"Смещение второй дорожки в стереокадрах: {(second-first-boundary)//frame:+d}")
+    print("PCM изменился или запись неполная.")
+    return 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--create", type=Path, metavar="NEW_DIR")
+    mode.add_argument("--single", type=Path, metavar="REFERENCE.WAV")
+    mode.add_argument("--check", type=Path, metavar="CAPTURE.WAV")
+    parser.add_argument("--bits", type=int, choices=(16, 24, 32), default=16)
+    parser.add_argument("--rate", type=int, choices=(44100, 48000, 88200, 96000, 176400, 192000), default=44100)
+    args = parser.parse_args()
+    width = args.bits // 8
+    data = pattern(args.rate, width)
+    try:
+        if args.single:
+            single(args.single, args.rate, width, data)
+            print("Создан тестовый WAV. Для проверки используйте цифровой вход без усилителя.")
+            return 0
+        if args.create:
+            create(args.create, args.rate, width, data)
+            return 0
+        return check(args.check, args.rate, width, data)
+    except (OSError, EOFError, ValueError, wave.Error) as exc:
+        print(f"Ошибка проверки WAV: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

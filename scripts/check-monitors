@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Verify the TAP equalizer, Pulse monitors and source link in a private graph."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from vega import probe
+from vega.audio import PipeWireAudio
+from vega.meter import OutputMeter
+from vega.model import UsbDac
+
+
+def run(*args: str) -> str:
+    return sp.check_output(args, timeout=5, text=True).strip()
+
+
+def wait_for(predicate, description: str) -> None:
+    for _ in range(60):
+        if predicate():
+            return
+        time.sleep(.05)
+    raise RuntimeError(description)
+
+
+def graph() -> list:
+    return json.loads(run("pw-dump"))
+
+
+def link_test_graph() -> None:
+    # No session manager in this test. Configure the adapters and link only
+    # the test source, equalizer, two monitors and dummy sink.
+    def nodes():
+        return [obj for obj in graph() if obj["type"].endswith(":Node")]
+
+    wait_for(lambda: sum(n["info"]["props"].get("node.name") == "parec" for n in nodes()) == 2,
+             "Missing monitor clients")
+    readers = {}
+    playback = None
+    for node in nodes():
+        props = node["info"]["props"]
+        name, kind = props.get("node.name", ""), props.get("media.class", "")
+        if name == "parec":
+            readers[props["target.object"]] = node["id"]
+        elif name.startswith("output.filter-chain") and props.get("target.object") == "test_sink":
+            playback = name
+        elif name not in ("vega_eq", "test_sink", "pacat"):
+            continue
+        direction = "Input" if kind.endswith("Sink") or kind.startswith("Stream/Input") else "Output"
+        config = {"direction": direction, "mode": "dsp", "monitor": kind.endswith("Sink"),
+                  "format": {"mediaType":"audio", "mediaSubtype":"raw", "format":"F32P",
+                             "rate":48000, "channels":2, "position":["FL","FR"]}}
+        run("pw-cli", "set-param", str(node["id"]), "PortConfig", json.dumps(config))
+    if not playback or set(readers) != {"vega_eq", "test_sink"}:
+        raise RuntimeError("Unexpected filter or monitor targets")
+    ports = {}
+    for port in graph():
+        if port["type"].endswith(":Port"):
+            props = port["info"]["props"]
+            ports[props["node.id"], props["port.name"]] = port["id"]
+    for ch in ("FL", "FR"):
+        for sink, reader in readers.items():
+            run("pw-link", sink+":monitor_"+ch, str(ports[reader,"input_"+ch]))
+        run("pw-link", playback+":output_"+ch, "test_sink:playback_"+ch)
+        run("pw-link", "pacat:output_"+ch, "vega_eq:playback_"+ch)
+
+
+async def verify_fade(audio: PipeWireAudio, dac: UsbDac, capture: Path) -> None:
+    # Monitor ports can be upstream of the sink volume. Measure final PCM.
+    audio.state = SimpleNamespace(settings={"muted": False})
+    audio.active = dac
+    audio.devices = [dac]
+    audio.route_ready = True
+    run("pactl", "set-sink-volume", "test_sink", "80%", "50%")
+    await asyncio.sleep(.3)
+    start = capture.stat().st_size
+    async with audio.fade.switch(True, lambda: True):
+        await asyncio.sleep(.12)
+        run("pactl", "set-sink-volume", "test_sink", "65%", "30%")
+        await asyncio.sleep(.12)
+    await asyncio.sleep(.25)
+    frames = list(struct.iter_unpack("<hh", capture.read_bytes()[start:]))
+    peaks = [max(abs(l) for l, _ in frames[i:i+480]) for i in range(0, len(frames)-479, 480)]
+    if not peaks or 0 not in peaks or any(r for _, r in frames):
+        raise RuntimeError(f"No silence or non-zero R channel: {peaks}")
+    first, last = peaks.index(0), len(peaks) - peaks[::-1].index(0)
+    down = [v for v in peaks[:first] if .08*peaks[0] < v < .92*peaks[0]]
+    up = [v for v in peaks[last:] if .08*peaks[-1] < v < .92*peaks[-1]]
+    print("Final PCM peaks (10 ms)", peaks[0], down, "silence", (last-first)*10, "ms", up, peaks[-1])
+    if not (2900 < peaks[0] < 3100 and abs(peaks[0]*(.65/.8)**3 - peaks[-1]) <= 2
+            and last-first >= 10 and not any(peaks[first:last]) and not audio.fade.last_error
+            and len(set(down)) >= 4 and len(set(up)) >= 4
+            and down == sorted(down, reverse=True) and up == sorted(up)):
+        raise RuntimeError(f"Unexpected gain envelope: {peaks}")
+
+
+async def verify(root: Path, stack: contextlib.ExitStack) -> None:
+    def launch(*args: str, **kwargs) -> sp.Popen:
+        process = sp.Popen(args, **kwargs)
+
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except sp.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+
+        stack.callback(stop)
+        return process
+
+    for key in ("PIPEWIRE_CONFIG_NAME", "PIPEWIRE_PROPS", "PIPEWIRE_NODE", "PULSE_COOKIE"):
+        os.environ.pop(key, None)
+    os.environ.update(HOME=str(root), PIPEWIRE_RUNTIME_DIR=str(root), XDG_RUNTIME_DIR=str(root),
+                      XDG_CONFIG_HOME=str(root), PIPEWIRE_REMOTE="pipewire-0", PIPEWIRE_CORE="pipewire-0",
+                      PULSE_SERVER="unix:"+str(root/"pulse/native"), PULSE_RUNTIME_PATH=str(root/"pulse"),
+                      LC_ALL="C")
+    launch("pipewire")
+    wait_for(lambda: (root/"pipewire-0").is_socket(), "No isolated PipeWire server")
+    launch("pipewire-pulse")
+    wait_for(lambda: (root/"pulse/native").is_socket(), "No isolated Pulse server")
+    fifo = root / "pcm.fifo"
+    os.mkfifo(fifo)
+    capture = root / "result.raw"
+    with capture.open("wb") as file:
+        launch("cat", str(fifo), stdout=file)
+    run("pactl", "load-module", "module-pipe-sink", "sink_name=test_sink", "channels=2",
+        "rate=48000", "format=s16le", "file="+str(fifo))
+    audio = PipeWireAudio(None, root)
+    dac = UsbDac("test", 0, "test_sink", "Test")
+    if not await audio._load_equalizer(dac, [0.]*8, 48000, "S16_LE"):
+        raise RuntimeError(audio.equalizer_error)
+    update = audio.eq_params_json([0.,0.,0.,-9.,0.,0.,0.,0.])
+    run("pw-cli", "set-param", str(audio.eq_node_id), "Props", update)
+    # Continuous 1 kHz at half scale in L only. Use a regular file so a
+    # stalled graph can never block a writer thread on a full pipe.
+    stimulus = root/"test.raw"
+    cycle = b"".join(struct.pack("<hh", int(16384*math.sin(math.tau*i/48)), 0) for i in range(48))
+    stimulus.write_bytes(cycle * 12000)
+    source = launch("pacat", "--raw", "--format=s16le", "--rate=48000", "--channels=2",
+                    "--device=vega_eq", str(stimulus))
+    output, eq = OutputMeter(lambda: "test_sink"), OutputMeter(lambda: "vega_eq")
+    # Keep both consumers warm while the session manager is simulated.
+    queues = [(tap, tap.subscribe()) for tap in (output, eq)]
+    try:
+        await asyncio.to_thread(link_test_graph)
+        await asyncio.sleep(.45)
+        stream = probe.stream_info(graph(), source.pid, None, audio.eq_node_id, 0)
+        result = await probe.measure(output, eq, None)
+        await verify_fade(audio, dac, capture)
+    finally:
+        for tap, queue in queues:
+            tap.unsubscribe(queue)
+        await asyncio.gather(output.close(), eq.close())
+    print("Source", stream)
+    print("Levels", result)
+    if not stream.get("linked") or stream["rate"] != 48000:
+        raise RuntimeError("Missing or unexpected stream")
+    before, after = result["eq_dbfs"], result["output_dbfs"]
+    if not (before and after and -7 < before[0] < -5 and -17 < after[0] < -13
+            and before[1] <= -70 and after[1] <= -70):
+        raise RuntimeError("Expected a 9 dB cut at 1 kHz in L and silence in R")
+
+
+if __name__ == "__main__":
+    for binary in ("pipewire","pipewire-pulse","pw-link","pw-dump","pw-cli","pacat","parec","pactl","cat"):
+        if not shutil.which(binary):
+            sys.exit(f"Missing {binary}")
+    with contextlib.ExitStack() as stack:
+        directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="vega-monitors-"))
+        asyncio.run(verify(Path(directory), stack))

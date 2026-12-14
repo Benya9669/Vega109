@@ -1,0 +1,18 @@
+[Unit]
+Description=Vega SMB library mount helper
+After=network-online.target remote-fs-pre.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/opt/vega/backend
+Environment=VEGA_STATE_DIR=/var/lib/vega
+Environment=VEGA_SMB_MOUNT=/mnt/vega-smb
+Environment=VEGA_SMB_STATUS=/run/vega-smb/status.json
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 -m vega.smb_mount
+TimeoutStartSec=150
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

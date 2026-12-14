@@ -1,0 +1,12 @@
+[Unit]
+Description=Verify and trial the staged Vega application
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vega/backend
+ExecStart=/usr/bin/python3 -m vega.upgrade apply
+Environment=VEGA_PORT=8080
+TimeoutStartSec=240
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077

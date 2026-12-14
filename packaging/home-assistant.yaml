@@ -1,0 +1,19 @@
+# Merge with the existing sections in configuration.yaml.
+rest:
+  - resource: !secret vega_controller_url
+    headers:
+      Authorization: !secret vega_authorization
+    scan_interval: 15
+    sensor:
+      - name: Vega
+        value_template: "{{ 'playing' if value_json.playing else 'paused' }}"
+        json_attributes: [source, artist, title, volume, muted, output, limit]
+rest_command:
+  vega_action:
+    url: !secret vega_controller_url
+    method: POST
+    headers:
+      Authorization: !secret vega_authorization
+      X-Vega-Request: "1"
+    content_type: application/json
+    payload: '{{ {"action": command, "value": level | default(none)} | to_json }}'

@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Read-only, resumable Vega soak recorder. No credentials or media metadata."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import time
+from urllib.request import urlopen
+
+
+def sample(port: int, proc: Path = Path("/proc")) -> dict:
+    row = {"at": int(time.time()), "ready": False, "processes": {}, "disk_free": shutil.disk_usage(".").free}
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/api/health?ready=1",timeout=3) as reply:
+            data = json.loads(reply.read(1024))
+            row["ready"] = data.get("ready") is True
+            row["version"] = str(data["version"])[:32]
+    except (OSError, ValueError, KeyError, AttributeError) as exc:
+        row["error"] = type(exc).__name__
+    row["uptime"] = float((proc/"uptime").read_text().split()[0])
+    for path in proc.glob("[0-9]*/stat"):
+        try:
+            text = path.read_text()
+            name, _, fields = text.partition(" (")[2].rpartition(") ")
+            if name in ("python3", "python"):
+                if not any(part == b"vega" for part in (path.parent/"cmdline").read_bytes().split(b"\0")):
+                    continue
+                name = "vega"
+            if name not in ("vega","mpv","pipewire","pipewire-pulse","wireplumber","pw-mon","parec"):
+                continue
+            stat = fields.split()
+            row["processes"][path.parent.name] = {
+                "name":name, "start":int(stat[19]), "cpu_seconds":(int(stat[11])+int(stat[12]))/os.sysconf("SC_CLK_TCK"),
+                "rss_kib":int(stat[21])*os.sysconf("SC_PAGE_SIZE")//1024}
+        except (OSError, ValueError, IndexError):
+            # Processes can exit between directory scan and read.
+            continue
+    return row
+
+
+def summary(rows: list[dict]) -> dict:
+    if not rows:
+        raise ValueError("Empty report")
+    result = {"samples":len(rows), "hours":round((rows[-1]["at"]-rows[0]["at"])/3600,3),
+              "not_ready":0, "multiple_pipewire":0, "reboots":0, "max_gap":0, "rss_peak_kib":{},
+              "max_cpu_percent":{}, "disk_change_bytes":rows[-1]["disk_free"]-rows[0]["disk_free"]}
+    last = rows[0]
+    for row in rows:
+        result["not_ready"] += not row["ready"]
+        result["multiple_pipewire"] += sum(p["name"]=="pipewire" for p in row["processes"].values()) > 1
+        result["max_gap"] = max(result["max_gap"],row["at"]-last["at"])
+        elapsed = row["uptime"]-last["uptime"]
+        result["reboots"] += elapsed < 0
+        for pid,p in row["processes"].items():
+            name = p["name"]
+            peaks = result["rss_peak_kib"]
+            peaks[name] = max(peaks.get(name,0),p["rss_kib"])
+            prev = last["processes"].get(pid)
+            if elapsed>0 and prev and prev["start"]==p["start"]:
+                cpu = result["max_cpu_percent"]
+                cpu[name] = max(cpu.get(name,0),round(100*(p["cpu_seconds"]-prev["cpu_seconds"])/elapsed,2))
+        last = row
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("report",type=Path)
+    parser.add_argument("--hours",type=int,default=72)
+    parser.add_argument("--interval",type=int,default=60)
+    parser.add_argument("--port",type=int,default=8080)
+    parser.add_argument("--summary",action="store_true")
+    parser.add_argument("--once",action="store_true")
+    args = parser.parse_args()
+    if not 1 <= args.hours <= 720 or not 10 <= args.interval <= 3600 or not 1024 <= args.port <= 65535:
+        parser.error("Check duration, interval and port")
+    if args.summary:
+        with args.report.open() as stream:
+            print(json.dumps(summary([json.loads(line) for line in stream]),indent=2))
+        return
+    os.umask(0o077)
+    with args.report.open("a+") as stream:
+        stream.seek(0)
+        first = stream.readline()
+        start = json.loads(first)["at"] if first else time.time()
+        while True:
+            stream.write(json.dumps(sample(args.port))+"\n")
+            stream.flush()
+            left = start + args.hours*3600 - time.time()
+            if args.once or left <= 0:
+                return
+            time.sleep(min(left,args.interval))
+
+
+if __name__ == "__main__":
+    main()

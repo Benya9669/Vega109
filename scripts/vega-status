@@ -1,0 +1,108 @@
+#!/bin/sh
+set -u
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Запустите: sudo vega-status" >&2
+  exit 1
+fi
+
+UID_VEGA=$(id -u vega 2>/dev/null || true)
+if [ -z "$UID_VEGA" ]; then
+  echo "Пользователь vega не найден. Vega не установлена?" >&2
+  exit 1
+fi
+
+run_vega() {
+  runuser -u vega -- env \
+    XDG_RUNTIME_DIR="/run/user/$UID_VEGA" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_VEGA/bus" \
+    "$@"
+}
+
+echo "== Vega =="
+modules=""
+if [ -r /etc/vega/modules.conf ]; then
+  modules=$(sed -n 's/^VEGA_MODULES=\([a-z,]*\)$/\1/p' /etc/vega/modules.conf)
+  printf 'Модули Vega — %s\n' "$modules"
+fi
+enabled() {
+  case ",$modules," in ,,|*,"$1",*) return 0 ;; *) return 1 ;; esac
+}
+run_vega systemctl --user --no-pager --lines=0 status vega.service pipewire.service wireplumber.service 2>&1 || true
+echo
+echo "== Аудиопроцессы =="
+ps -eo uid=,pid=,comm= | awk -v vega_uid="$UID_VEGA" '
+  $3 ~ /^(pipewire|pipewire-pulse|pulseaudio|wireplumber)$/ {
+    printf "UID %s, PID %s: %s\n", $1, $2, $3
+    if ($3 == "pipewire") pipewire++
+    if ($1 != vega_uid) foreign++
+  }
+  END {
+    if (pipewire > 1) printf "[!] Одновременно запущено экземпляров PipeWire: %d.\n", pipewire
+    if (foreign) print "[!] Аудиопроцессы вне сессии vega могут занять USB-ЦАП."
+  }
+'
+echo
+echo "== RTKit =="
+if priority=$(run_vega busctl --system --timeout=8s get-property org.freedesktop.RealtimeKit1 \
+    /org/freedesktop/RealtimeKit1 org.freedesktop.RealtimeKit1 MaxRealtimePriority 2>/dev/null); then
+  printf 'RTKit доступен пользователю vega. Максимальный приоритет: %s\n' "${priority#i }"
+else
+  echo "[!] RTKit недоступен. Проверьте пакет rtkit и журнал rtkit-daemon.service."
+fi
+echo
+if enabled bluetooth; then
+  echo "== Bluetooth =="
+  systemctl is-active bluetooth.service vega-bt-agent.service 2>&1 || true
+  if [ -x /usr/local/bin/vega-ldac ]; then /usr/local/bin/vega-ldac status || true; fi
+  echo "== Bluetooth: последние изменения звука =="
+  journalctl -b _SYSTEMD_USER_UNIT=vega.service --grep='BT (route |mute=)' -n 12 --no-pager -o short-iso || true
+  echo
+fi
+if enabled oled && [ -x /usr/local/bin/vega-oled ]; then /usr/local/bin/vega-oled status || true; fi
+echo "== Сетевые входы =="
+for program in ffmpeg shairport-sync gmediarender librespot; do
+  if { [ "$program" = shairport-sync ] && ! enabled airplay; } ||
+     { [ "$program" = gmediarender ] && ! enabled dlna; }; then
+    printf '%s: отключён в Vega\n' "$program"
+  elif command -v "$program" >/dev/null 2>&1; then
+    printf '%s: установлен\n' "$program"
+  else
+    printf '%s: нет программы\n' "$program"
+  fi
+done
+for unit in shairport-sync gmediarender librespot; do
+  if systemctl is-active --quiet "$unit.service"; then
+    printf '[!] %s.service работает отдельно от Vega. Возможен конфликт входов.\n' "$unit"
+  elif [ "$unit" = shairport-sync ] && enabled airplay && command -v shairport-sync >/dev/null 2>&1; then
+    case "$(systemctl is-enabled shairport-sync.service 2>/dev/null)" in
+      enabled) echo "[!] Для shairport-sync.service включён отдельный автозапуск. Возможен конфликт после перезагрузки." ;;
+      disabled|masked|not-found) echo "AirPlay: отдельная служба не запущена, приёмник может запускать Vega." ;;
+      *) echo "AirPlay: проверьте автозапуск командой systemctl is-enabled shairport-sync.service" ;;
+    esac
+  fi
+done
+echo "== CPU =="
+ps -eo pcpu=,pid=,comm= --sort=-pcpu 2>/dev/null | head -8 || true
+echo
+echo "== Sinks =="
+run_vega pactl list short sinks 2>&1 || true
+echo
+if enabled smb; then
+  echo "== SMB =="
+  systemctl is-active vega-smb-mount.path 2>&1 || true
+  if command -v mountpoint >/dev/null 2>&1; then mountpoint -q /mnt/vega-smb && echo "mounted" || echo "not mounted"; fi
+  echo
+fi
+echo "== Volume =="
+run_vega wpctl status 2>&1 | sed -n '1,80p' || true
+echo
+IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+HOST=$(hostname -s 2>/dev/null || hostname)
+PORT=$(sed -n 's/^Environment=VEGA_PORT=\([0-9]*\)$/\1/p' /etc/systemd/user/vega.service)
+PORT=${PORT:-8080}
+echo "Web UI: http://${IP:-127.0.0.1}:$PORT"
+if enabled mdns; then echo "mDNS: http://${HOST}.local:$PORT"; fi
+echo "== API =="
+curl --max-time 3 -fsS "http://127.0.0.1:$PORT/api/health?ready=1" || echo "API недоступен"
+echo

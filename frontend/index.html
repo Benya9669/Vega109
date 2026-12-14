@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101315">
+  <meta name="color-scheme" content="dark">
+  <title>Вега-109 — сетевой проигрыватель</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="connection-warning" role="status" hidden>Нет сети. Для управления подключитесь к Vega.</div>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z" fill="currentColor"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zm3.5 7L19 5.5v13z" fill="currentColor"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M15.5 5H18v14h-2.5zM5 5.5l9.5 6.5L5 18.5z" fill="currentColor"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M17 3h4v4M3 7h4l10 10h4M17 21h4v-4M3 17h4l3-3M14 7l3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M20 5H8a4 4 0 0 0-4 4v1M7 22l-3-3 3-3M4 19h12a4 4 0 0 0 4-4v-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-repeat-one" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M20 5H8a4 4 0 0 0-4 4v1M7 22l-3-3 3-3M4 19h12a4 4 0 0 0 4-4v-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 9.5l1.5-1v6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M7 3H17V9H19V14Q19 17 16 17H8Q5 17 5 14V9H7ZM5 9H19M10 6V7M14 6V7M12 17V22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eq" viewBox="0 0 24 24"><path d="M5 3V12M5 17V21M3 12H7V17H3ZM12 3V6M12 11V21M10 6H14V11H10ZM19 3V14M19 19V21M17 14H21V19H17Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-hifi" viewBox="0 0 24 24"><path d="M2 12H5L8 4L12 20L16 7L19 12H22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 15L15 9M9 9L13 5A4.2 4.2 0 0 1 19 11L16 14M15 15L11 19A4.2 4.2 0 0 1 5 13L8 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-display" viewBox="0 0 24 24"><path d="M4 4H20Q22 4 22 6V16Q22 18 20 18H4Q2 18 2 16V6Q2 4 4 4ZM8 21H16M6 9H14M6 13H18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-diagnostic" viewBox="0 0 24 24"><path d="M3 18A10 10 0 1 1 21 18ZM12 14L17 9M6 13H7M12 7V8M17 13H18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-podcast" viewBox="0 0 24 24"><path d="M8 6A4 4 0 0 1 16 6V11A4 4 0 0 1 8 11ZM5 10V11A7 7 0 0 0 19 11V10M12 18V22M9 22H15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><path d="M5 5Q-1 12 5 19M8 8Q5 12 8 16M19 5Q25 12 19 19M16 8Q19 12 16 16M14 12A2 2 0 1 1 10 12A2 2 0 1 1 14 12M12 14V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 6V12L16 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 5L16 12L9 19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-inputs" viewBox="0 0 24 24"><path d="M5 4H19Q21 4 21 6V16Q21 18 19 18H15M3 8V6Q3 4 5 4M3 12Q11 12 11 20M3 16Q7 16 7 20M3 20H3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12H5.4M11.8 12H12.2M18.6 12H19" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bt" viewBox="0 0 24 24"><path d="M6 6L18 17L12 22V2L18 7L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h11a4 4 0 0 0 .8-7.9A6 6 0 0 0 7.2 8.5 4.8 4.8 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9h-6v-6H9v6H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 4H8V20H4ZM12 4V20M16 5L21 19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M3 5H20M3 11H13M3 17H9M19 18V10L22 11M19 18A3 2.5 0 1 1 13 18A3 2.5 0 1 1 19 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M10 2H14L14.8 4.7L17 5.7L19.6 4.6L21.6 8L19.6 10V14L21.6 16L19.6 19.4L17 18.3L14.8 19.3L14 22H10L9.2 19.3L7 18.3L4.4 19.4L2.4 16L4.4 14V10L2.4 8L4.4 4.6L7 5.7L9.2 4.7ZM15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 15.5L21 21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-next2" viewBox="0 0 24 24"><path d="M5 5l7 7-7 7M13 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 .4 4M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M5 9v6h3l5 4V5L8 9z" fill="currentColor"/><path d="M16 9.5l3 3m0-3l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M7 6a7 7 0 1 0 10 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <div id="boot-screen" class="boot-screen">
+    <div class="brand-mark">ВЕГА<span>109</span></div>
+    <div class="boot-spinner" aria-hidden="true"></div>
+    <p>Включаем проигрыватель…</p>
+  </div>
+
+  <div id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-glow"></div>
+    <div class="auth-card">
+      <div class="brand-mark">ВЕГА<span>109</span></div>
+      <p class="auth-kicker">Домашний сетевой проигрыватель</p>
+      <h1 id="auth-title">Вход</h1>
+      <p id="auth-subtitle" class="muted">Управление Вегой доступно только в вашей домашней сети.</p>
+      <form id="auth-form" autocomplete="on">
+        <label class="field">
+          <span>Пароль</span>
+          <input id="auth-password" type="password" name="password" autocomplete="current-password" minlength="6" required>
+        </label>
+        <label class="field" id="auth-confirm-field" hidden>
+          <span>Повторите пароль</span>
+          <input id="auth-confirm" type="password" autocomplete="new-password" minlength="6">
+        </label>
+        <p id="auth-error" class="form-error" role="alert" hidden></p>
+        <button id="auth-submit" class="button primary wide" type="submit">Войти</button>
+      </form>
+      <p class="auth-foot">ВЕГА-109 · Orange Pi Zero 2W</p>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">ВЕГА<span>109</span></div>
+        <div class="brand-sub">Stereo Network Player</div>
+      </div>
+      <nav class="nav-desktop" aria-label="Основная навигация">
+        <button class="nav-item" data-view="now"><svg><use href="#i-home"/></svg><span>Сейчас играет</span></button>
+        <button class="nav-item" data-view="library"><svg><use href="#i-library"/></svg><span>Библиотека</span></button>
+        <button class="nav-item" data-view="queue"><svg><use href="#i-queue"/></svg><span>Очередь</span><span class="nav-badge" id="queue-badge" hidden>0</span></button>
+        <button class="nav-item" data-view="settings"><svg><use href="#i-settings"/></svg><span>Устройства</span></button>
+      </nav>
+      <div class="sidebar-status">
+        <div class="source-line"><span class="status-dot" id="sse-dot"></span><span id="sidebar-source">Источник: —</span></div>
+        <div class="sidebar-dac" id="sidebar-dac">USB-ЦАП не подключён</div>
+        <div class="sidebar-version" id="sidebar-version">Вега 1.0.0-rc1</div>
+      </div>
+    </aside>
+
+    <div class="mobile-head">
+      <div class="brand-mark small">ВЕГА<span>109</span></div>
+      <div class="mobile-head-actions">
+        <span class="status-dot" id="sse-dot-mobile"></span>
+        <span class="mobile-source" id="mobile-source">—</span>
+        <button class="info-button" data-action="player-info" aria-label="Таймер и сведения о плеере">•••</button>
+      </div>
+    </div>
+
+    <main class="main">
+      <section id="view-now" class="view now-view" aria-labelledby="now-title">
+        <div id="now-content"></div>
+      </section>
+
+      <section id="view-library" class="view" hidden aria-labelledby="library-title">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow" id="library-eyebrow">Nextcloud Music</p>
+            <h1 id="library-title">Библиотека</h1>
+          </div>
+          <button class="icon-button" data-action="library-refresh" title="Обновить"><svg><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="library-sources" id="library-sources">
+          <span class="library-sources-label">БИБЛИОТЕКА</span>
+          <button class="library-source active" data-lib-source="nextcloud">NEXTCLOUD</button>
+          <button class="library-source" data-lib-source="smb">SMB</button>
+          <button class="library-source" data-lib-source="usb" hidden>USB</button>
+          <button class="library-source" data-lib-source="webdav" hidden>WebDAV</button>
+          <button class="library-source" data-lib-source="collection">Моя музыка</button>
+          <button class="library-source" data-action="music-open">Эфир</button>
+        </div>
+        <div class="library-toolbar" id="library-toolbar">
+          <label class="search-box">
+            <svg><use href="#i-search"/></svg>
+            <input id="library-search" type="search" placeholder="Треки, альбомы, исполнители" autocomplete="off">
+          </label>
+          <div class="tabs" id="library-tabs" role="tablist">
+            <button class="tab active" data-lib-tab="tracks" role="tab">Все треки</button>
+            <button class="tab" data-lib-tab="albums" role="tab">Альбомы</button>
+            <button class="tab" data-lib-tab="artists" role="tab">Исполнители</button>
+            <button class="tab" data-lib-tab="playlists" role="tab">Плейлисты</button>
+          </div>
+        </div>
+        <div id="library-content" class="library-content"></div>
+      </section>
+
+      <section id="view-queue" class="view" hidden aria-labelledby="queue-title">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Следующее</p>
+            <h1 id="queue-title">Очередь</h1>
+          </div>
+          <div class="page-actions">
+            <span class="muted" id="queue-count-label"></span>
+            <button class="button ghost small" data-action="queue-clear">Очистить</button>
+          </div>
+        </div>
+        <div id="queue-content"></div>
+      </section>
+
+      <section id="view-settings" class="view" hidden aria-labelledby="settings-title">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">ВЕГА-109</p>
+            <h1 id="settings-title">Устройства и настройки</h1>
+          </div>
+          <span class="muted" id="settings-updated"></span>
+        </div>
+        <div id="settings-content"></div>
+      </section>
+    </main>
+
+    <div id="mini-player" class="mini-player" hidden>
+      <button class="mini-main" data-action="mini-open" aria-label="Открыть «Сейчас играет»">
+        <span class="mini-cover" id="mini-cover"></span>
+        <span class="mini-text">
+          <strong id="mini-title">Ничего не играет</strong>
+          <small id="mini-artist">—</small>
+        </span>
+      </button>
+      <button class="mini-play" id="mini-play" data-action="player-toggle" aria-label="Играть или пауза"><svg><use href="#i-play"/></svg></button>
+    </div>
+
+    <nav class="nav-mobile" aria-label="Мобильная навигация">
+      <button class="nav-mobile-item" data-view="now"><svg><use href="#i-home"/></svg><span>Сейчас</span></button>
+      <button class="nav-mobile-item" data-view="library"><svg><use href="#i-library"/></svg><span>Музыка</span></button>
+      <button class="nav-mobile-item" data-view="queue"><svg><use href="#i-queue"/></svg><span>Очередь</span><span class="nav-badge" id="queue-badge-mobile" hidden>0</span></button>
+      <button class="nav-mobile-item" data-view="settings"><svg><use href="#i-settings"/></svg><span>Настройки</span></button>
+    </nav>
+
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <dialog id="library-chooser" aria-label="Медиатека"></dialog>
+    <dialog id="music-dialog" aria-label="Музыкальный центр"></dialog>
+  <dialog id="player-details"></dialog>
+  <dialog id="lyrics" aria-labelledby="lyrics-title">
+    <button class="button small" data-action="close-lyrics">Закрыть</button>
+    <h2 id="lyrics-title">Текст песни</h2>
+    <p></p><div class="lyric-lines"></div>
+  </dialog>
+  <dialog id="ambient" aria-label="Заставка">
+    <button data-action="ambient-close" aria-label="Закрыть заставку">
+      <span class="ambient-art"><span class="cover-xl"></span></span>
+      <span class="ambient-caption">
+        <strong></strong><span class="ambient-artist"></span>
+        <canvas width="800" height="172"></canvas>
+      </span>
+    </button>
+  </dialog>
+  </div>
+</body>
+</html>

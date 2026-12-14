@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch Vega SMB mount configuration
+After=network-online.target
+Wants=network-online.target
+
+[Path]
+PathChanged=/var/lib/vega/smb_mount.json
+Unit=vega-smb-mount.service
+
+[Install]
+WantedBy=multi-user.target

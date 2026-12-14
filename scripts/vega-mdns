@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Let Avahi advertise the board's IPv4 address over IPv6 mDNS."""
+import argparse
+import logging
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+CONFIG = Path("/etc/avahi/avahi-daemon.conf")
+OPTION = "publish-a-on-ipv6"
+
+
+def configure(text: str, only_if_unset: bool = False) -> str:
+    """Preserve unrelated settings, comments and formatting."""
+    lines = text.splitlines(keepends=True)
+    in_publish = False
+    insert_at = None
+    for i, line in enumerate(lines):
+        if line.strip().startswith("["):
+            in_publish = line.strip() == "[publish]"
+            if in_publish:
+                insert_at = i + 1
+        if not in_publish:
+            continue
+        if re.match(r"^\s*publish-a-on-ipv6\s*=", line):
+            if line.split("=", 1)[1].strip().lower() == "yes":
+                return text
+            if only_if_unset:
+                logging.info("Сохраняем существующую настройку %s", OPTION)
+                return text
+            lines[i] = OPTION + "=yes\n"
+            return "".join(lines)
+    if insert_at is None:
+        return text.rstrip("\n") + "\n\n[publish]\n" + OPTION + "=yes\n"
+    if not lines[insert_at - 1].endswith("\n"):
+        lines[insert_at - 1] += "\n"
+    lines.insert(insert_at, OPTION + "=yes\n")
+    return "".join(lines)
+
+
+def apply(path: Path, content: str, offline: bool) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".vega-", delete=False) as f:
+        backup = Path(f.name)
+    shutil.copy2(path, backup)
+    logging.info("Резервная копия — %s", backup)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(content.encode("utf-8"))
+    try:
+        shutil.copymode(path, temp)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+    if offline:
+        return
+    restart = ["systemctl", "restart", "avahi-daemon.service"]
+    try:
+        subprocess.run(restart, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        logging.error("Avahi не запустился. Возвращаем прежнюю конфигурацию.")
+        shutil.copy2(backup, path)
+        subprocess.run(restart, check=True)
+        raise
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="сохранить настройки и перезапустить Avahi")
+    parser.add_argument("--offline", action="store_true", help="подготовить образ без запуска Avahi")
+    parser.add_argument("--if-unset", action="store_true", help="сохранить явную настройку администратора")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if CONFIG.is_symlink() or not CONFIG.is_file():
+        parser.error(f"Ожидался обычный файл {CONFIG}")
+    original = CONFIG.read_bytes().decode("utf-8")
+    updated = configure(original, args.if_unset)
+    if original == updated:
+        logging.info("Изменений нет.")
+        return
+    if not args.apply:
+        logging.info("Будет включено [publish] %s=yes. Для применения добавьте --apply.", OPTION)
+        return
+    if os.geteuid() != 0:
+        parser.error("Запустите с sudo")
+    apply(CONFIG, updated, args.offline)
+    logging.info("Включена публикация IPv4 через IPv6 mDNS.")
+
+
+if __name__ == "__main__":
+    main()

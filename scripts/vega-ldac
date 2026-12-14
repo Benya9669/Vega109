@@ -1,0 +1,213 @@
+#!/bin/bash
+set -euo pipefail
+
+storage=/opt/vega/ldac
+active=$storage/active
+launcher=$storage/launcher
+generator=/etc/systemd/user-generators/vega-ldac-generator
+plugin=libspa-codec-bluez5-ldac.so
+vendor_spa=/usr/lib/aarch64-linux-gnu/spa-0.2
+wireplumber=/usr/bin/wireplumber
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+installed_version() {
+  local core bluetooth binary
+  core=$(dpkg-query -W -f='${db:Status-Abbrev} ${Version}' pipewire:arm64) || return 1
+  bluetooth=$(dpkg-query -W -f='${db:Status-Abbrev} ${Version}' libspa-0.2-bluetooth:arm64) || return 1
+  [[ $core == 'ii  '* && $core == "$bluetooth" ]] || return 1
+  core=${core#ii  }
+  core=${core#*:}
+  core=${core%-*}
+  [[ $core =~ ^1\.6\.[0-9]+$ ]] || return 1
+  binary=$(/usr/bin/pipewire --version) || return 1
+  [[ $binary == *$'\n'"Compiled with libpipewire $core"$'\n'"Linked with libpipewire $core" ]] || return 1
+  printf '%s\n' "$core"
+}
+
+if [[ ${1:-} == --wireplumber ]]; then
+  if [[ -r $active/pipewire-version ]] &&
+    actual=$(installed_version 2>/dev/null) && [[ $(< "$active/pipewire-version") == "$actual" ]]; then
+    export SPA_PLUGIN_DIR="$active/spa-0.2:$vendor_spa"
+  else
+    printf 'Vega LDAC: пропускаем локальный плагин для другой версии PipeWire.\n' >&2
+  fi
+  exec "$wireplumber"
+fi
+
+if [[ ${1:-} == /* ]]; then
+  # systemd invokes the generator in each user manager, before loading units.
+  if [[ $(id -un) == vega && -r $active/pipewire-version ]]; then
+    mkdir -p -- "$1/wireplumber.service.d"
+    printf '[Service]\nExecStart=\nExecStart=%s --wireplumber\n' "$launcher" \
+      > "$1/wireplumber.service.d/90-vega-ldac.conf"
+  fi
+  exit 0
+fi
+
+usage() {
+  printf '%s\n' 'Использование: sudo vega-ldac enable КАТАЛОГ' \
+    '               sudo vega-ldac disable' \
+    '               vega-ldac status'
+}
+
+if [[ ${1:-} == status && $# -eq 1 ]]; then
+  if [[ ! -L $generator || ! -r $active/pipewire-version ]]; then
+    printf 'Vega LDAC: выключен.\n'
+  elif actual=$(installed_version 2>/dev/null) && [[ $(< "$active/pipewire-version") == "$actual" ]]; then
+    printf 'Vega LDAC: плагин настроен для PipeWire %s.\n' "$actual"
+  else
+    printf 'Vega LDAC: требуется плагин для установленной версии PipeWire.\n'
+  fi
+  exit 0
+fi
+
+case ${1:-} in
+  enable) [[ $# -eq 2 ]] || { usage >&2; exit 2; } ;;
+  disable) [[ $# -eq 1 ]] || { usage >&2; exit 2; } ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+[[ $EUID -eq 0 ]] || die 'Запустите команду с sudo.'
+vega_uid=$(id -u vega 2>/dev/null || true)
+[[ $1 == disable || -n $vega_uid ]] || die 'Сначала установите Vega.'
+exec 9>/run/lock/vega-ldac.lock
+flock -x -w 15 9 || die 'Другая команда Vega LDAC ещё выполняется.'
+
+if [[ -e $generator || -L $generator ]]; then
+  [[ -L $generator && $(readlink -- "$generator") == "$launcher" ]] ||
+    die 'Обнаружен сторонний генератор vega-ldac-generator.'
+fi
+
+run_vega() {
+  runuser -u vega -- env XDG_RUNTIME_DIR="/run/user/$vega_uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$vega_uid/bus" "$@"
+}
+
+restart_wireplumber() {
+  local pid binary attempt
+  if [[ -z $vega_uid || ! -S /run/user/$vega_uid/bus ]]; then
+    printf 'Vega LDAC: настройка применится при следующем запуске пользовательской сессии Vega.\n'
+    return 0
+  fi
+  run_vega systemctl --user daemon-reload || return 1
+  run_vega systemctl --user restart wireplumber.service || return 1
+  pid=$(run_vega systemctl --user show --property=MainPID --value wireplumber.service) || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+  binary=$(readlink -f -- "$wireplumber") || return 1
+  # Type=simple reports started before the launcher execs WirePlumber.
+  for ((attempt=0; attempt<30; attempt++)); do
+    [[ -d /proc/$pid ]] || return 1
+    if [[ $(readlink -- "/proc/$pid/exe") == "$binary" ]]; then
+      sleep 1
+      [[ $(run_vega systemctl --user show --property=MainPID --value wireplumber.service) == "$pid" &&
+        $(readlink -- "/proc/$pid/exe") == "$binary" ]] || return 1
+      run_vega systemctl --user is-active --quiet wireplumber.service || return 1
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+remove_stage() {
+  local target=$1 slot=${1##*/}
+  if [[ $target == "$storage/$slot" && $slot =~ ^plugin\.[[:alnum:]]{8}$ && -d $target && ! -L $target ]]; then
+    rm -f -- "$target/pipewire-version" "$target/spa-0.2/bluez5/$plugin" \
+      "$target/LICENSE.pipewire" "$target/LICENSE.ldac" "$target/NOTICE.ldac"
+    rmdir -- "$target/spa-0.2/bluez5" "$target/spa-0.2" "$target" 2>/dev/null || true
+  fi
+}
+
+if [[ $1 == disable ]]; then
+  old_stage=$(readlink -- "$active" || true)
+  if [[ -L $generator ]]; then
+    rm -f -- "$generator"
+    if ! restart_wireplumber; then
+      ln -s -- "$launcher" "$generator"
+      restart_wireplumber || printf 'Не удалось перезапустить WirePlumber после отката.\n' >&2
+      die 'WirePlumber не запустился без плагина. Отключение отменено.'
+    fi
+  fi
+  if [[ -L $active ]]; then
+    rm -f -- "$active"
+  fi
+  remove_stage "$old_stage"
+  rm -f -- "$launcher"
+  printf 'Vega LDAC: выключен.\n'
+  exit 0
+fi
+
+command -v readelf >/dev/null || die 'Для проверки плагина нужен readelf из пакета binutils.'
+[[ $(dpkg --print-architecture) == arm64 ]] || die 'Плагин предназначен для Debian ARM64.'
+actual=$(installed_version) || die 'Требуются пакеты pipewire и libspa-0.2-bluetooth одной версии 1.6.x.'
+bundle=$2
+[[ -r $bundle/pipewire-version && -r $bundle/$plugin ]] || die 'В каталоге отсутствует плагин или pipewire-version.'
+[[ $(< "$bundle/pipewire-version") == "$actual" ]] || die "Нужен плагин для PipeWire $actual."
+[[ -r $vendor_spa/bluez5/libspa-codec-bluez5-sbc.so ]] || die 'Штатный SPA-плагин SBC недоступен.'
+
+install -d -m 0755 "$storage" "$(dirname -- "$generator")"
+stage=$(mktemp -d -- "$storage/plugin.XXXXXXXX")
+old_stage=$(readlink -- "$active" || true)
+new_generator=0
+if [[ ! -L $generator ]]; then
+  new_generator=1
+fi
+selected=0
+cleanup_stage() {
+  rm -f -- "$storage/.next"
+  if [[ $selected -eq 1 ]]; then
+    if [[ -n $old_stage ]]; then
+      ln -s -- "$old_stage" "$storage/.next"
+      mv -fT -- "$storage/.next" "$active"
+    else
+      rm -f -- "$active"
+    fi
+    if [[ $new_generator -eq 1 ]]; then
+      rm -f -- "$generator"
+    fi
+    restart_wireplumber || printf 'Не удалось перезапустить WirePlumber после отката.\n' >&2
+  fi
+  remove_stage "$stage"
+}
+trap cleanup_stage EXIT
+install -D -m 0644 -- "$bundle/$plugin" "$stage/spa-0.2/bluez5/$plugin"
+printf '%s\n' "$actual" > "$stage/pipewire-version"
+for name in LICENSE.pipewire LICENSE.ldac NOTICE.ldac; do
+  if [[ -f $bundle/$name ]]; then
+    install -m 0644 -- "$bundle/$name" "$stage/$name"
+  fi
+done
+staged_plugin=$stage/spa-0.2/bluez5/$plugin
+header=$(LC_ALL=C readelf -h -- "$staged_plugin")
+[[ $header == *ELF64* && $header == *'little endian'* && $header == *AArch64* && $header == *'DYN ('* ]] ||
+  die 'Ожидается разделяемая библиотека AArch64 ELF64.'
+LC_ALL=C readelf -Ws -- "$staged_plugin" | awk '
+  $7 != "UND" && $8 == "spa_handle_factory_enum" { factory = 1 }
+  $7 != "UND" && $8 == "ldacBT_init_handle_decode" { init = 1 }
+  $7 != "UND" && $8 == "ldacBT_decode" { decode = 1 }
+  END { exit !(factory && init && decode) }
+' || die 'Плагин должен содержать фабрику SPA и функции инициализации и декодирования LDAC.'
+chmod 0755 -- "$stage"
+dependencies=$(run_vega env LC_ALL=C ldd -r -- "$staged_plugin" 2>&1) || die 'Не удалось проверить зависимости плагина.'
+if [[ $dependencies == *'not found'* || $dependencies == *'undefined symbol'* ]]; then
+  printf '%s\n' "$dependencies" >&2
+  die 'Установите зависимости плагина на Debian 13 ARM64.'
+fi
+
+install -m 0755 -- "${BASH_SOURCE[0]}" "$launcher"
+rm -f -- "$storage/.next"
+ln -s -- "$stage" "$storage/.next"
+mv -fT -- "$storage/.next" "$active"
+selected=1
+if [[ $new_generator -eq 1 ]]; then
+  ln -s -- "$launcher" "$generator"
+fi
+restart_wireplumber || die 'WirePlumber не запустился с новым плагином. Активация отменена.'
+trap - EXIT
+remove_stage "$old_stage"
+printf 'Vega LDAC: установлен плагин для PipeWire %s. Переподключите телефон.\n' "$actual"

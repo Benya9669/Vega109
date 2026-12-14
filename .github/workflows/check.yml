@@ -1,0 +1,33 @@
+name: Vega
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          python -m pip install pytest aiohttp mutagen pillow
+          python -m compileall -q backend packaging/panel.py scripts
+          python -m pytest
+          node --check frontend/app.js
+          node --check frontend/sw.js
+          for file in install.sh uninstall.sh android/build.sh packaging/armbian/customize-image.sh; do bash -n "$file"; done
+      - name: Test build with a disposable signing key
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0"
+          export VEGA_ANDROID_KEYSTORE="$RUNNER_TEMP/ci.jks"
+          export VEGA_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
+          bash android/build.sh
+          python scripts/release.py --apk dist/vega-109-android.apk
+          python scripts/bundle.py dist/vega-*.tar.gz
+          cd dist
+          sha256sum -c *.sha256

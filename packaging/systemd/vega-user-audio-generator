@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+
+audio_units=(pipewire.socket pipewire-pulse.socket pulseaudio.socket
+  pipewire.service pipewire-pulse.service pulseaudio.service
+  wireplumber.service pipewire-session-manager.service
+  pipewire-media-session.service)
+
+vega_uid=$(id -u vega 2>/dev/null || true)
+read -r uid_min uid_max < <(awk '
+  BEGIN { min = 1000; max = 60000 }
+  $1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { min = $2 }
+  $1 == "UID_MAX" && $2 ~ /^[0-9]+$/ { max = $2 }
+  END { print min, max }
+' /etc/login.defs)
+
+regular_uid() {
+  local uid=$1
+  [[ $uid =~ ^[0-9]+$ && $uid != "$vega_uid" && $uid != 0 && $uid != 65534 ]] &&
+    [ "$uid" -ge "$uid_min" ] && [ "$uid" -le "$uid_max" ]
+}
+
+refresh_user_managers() {
+  local mode=$1 managers manager uid account
+  local -a user_ctl
+  if ! managers=$(systemctl list-units 'user@*.service' --state=active --plain --no-legend --no-pager); then
+    printf '[!] Не удалось перечислить пользовательские сессии. Проверьте vega-status.\n' >&2
+    return
+  fi
+  while read -r manager _; do
+    uid=${manager#user@}
+    uid=${uid%.service}
+    regular_uid "$uid" || continue
+    account=$(getent passwd "$uid") || continue
+    account=${account%%:*}
+    user_ctl=(runuser -u "$account" -- env
+      "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+      systemctl --user)
+    if ! "${user_ctl[@]}" daemon-reload; then
+      printf '[!] Не удалось перечитать пользовательские службы %s. Проверьте vega-status.\n' "$account" >&2
+      continue
+    fi
+    if [[ $mode == --reload-and-stop ]] &&
+      ! "${user_ctl[@]}" stop "${audio_units[@]}" 'wireplumber@*.service'; then
+      printf '[!] Не удалось остановить аудиослужбы %s. Проверьте vega-status.\n' "$account" >&2
+    fi
+  done <<< "$managers"
+}
+
+case ${1:-} in
+  --reload-and-stop|--remove)
+    [[ $EUID -eq 0 ]] || exit 1
+    if [[ $1 == --remove ]]; then
+      rm -f -- /etc/systemd/user-generators/vega-user-audio-generator
+    fi
+    refresh_user_managers "$1"
+    ;;
+  /*)
+    if [[ -n $vega_uid ]] && regular_uid "$UID"; then
+      # Early masks take precedence over home and vendor units. systemd removes
+      # them at daemon-reload, then runs the installed generators again.
+      early_dir=${2:-$1}
+      for unit in "${audio_units[@]}" wireplumber@.service; do
+        ln -sfnT /dev/null "$early_dir/$unit"
+      done
+    fi
+    ;;
+  *) exit 2 ;;
+esac

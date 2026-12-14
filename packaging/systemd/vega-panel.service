@@ -1,0 +1,23 @@
+[Unit]
+Description=Vega optional GPIO, IR and TFT panel
+ConditionUser=vega
+ConditionPathExists=/etc/vega/panel.conf
+PartOf=vega.service
+After=vega.service
+
+[Service]
+Type=simple
+Environment=VEGA_PORT=8080
+EnvironmentFile=/etc/vega/panel.conf
+LoadCredential=controller:/etc/vega/controller.key
+ExecCondition=/usr/bin/grep -Eq ',panel(,|$)' /etc/vega/modules.conf
+ExecStart=/usr/bin/python3 -B /opt/vega/panel/panel.py --port ${VEGA_PORT} $VEGA_ARGS
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=6
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=vega.service

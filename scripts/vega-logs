@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Запустите: sudo vega-logs" >&2
+  exit 1
+fi
+exec journalctl _SYSTEMD_USER_UNIT=vega.service -f --no-pager

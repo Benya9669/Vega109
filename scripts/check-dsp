@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Exercise the actual PEQ client with virtual stereo WAVs in a disposable PipeWire graph."""
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+import wave
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from vega import hifi
+
+
+def run_lab(root: Path, channel: int, frequency: int, crossfeed: bool, shelf: str = "") -> float:
+    env = dict(os.environ, HOME=str(root), PIPEWIRE_RUNTIME_DIR=str(root), XDG_RUNTIME_DIR=str(root),
+               XDG_CONFIG_HOME=str(root), PIPEWIRE_REMOTE="pipewire-0", PIPEWIRE_CORE="pipewire-0")
+    env.pop("PIPEWIRE_CONFIG_NAME", None)
+    env.pop("PIPEWIRE_NO_CONFIG", None)
+    with contextlib.ExitStack() as stack:
+        def command(*args: str) -> str:
+            return sp.check_output(args, timeout=5, text=True, env=env)
+
+        def launch(*args: str) -> sp.Popen:
+            process = sp.Popen(args, env=env)
+            def stop():
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except sp.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=2)
+            stack.callback(stop)
+            return process
+
+        def wait_for(probe, reason):
+            for _ in range(60):
+                if probe():
+                    return
+                time.sleep(.05)
+            raise RuntimeError(reason)
+
+        def nodes():
+            return [o for o in json.loads(command("pw-dump")) if o["type"].endswith(":Node")]
+
+        launch("pipewire")
+        wait_for(lambda: (root/"pipewire-0").is_socket(), "No isolated server")
+        cfg = hifi.options({"mode":"parametric", "crossfeed":crossfeed, "loudness":True})
+        if shelf:
+            preview = hifi.preview({"text": f"Filter 1: ON {shelf} Fc 1000 Hz Gain -10 dB Q 1"})
+            cfg = hifi.options({"mode": "parametric", "bands": preview["bands"],
+                                "filter_types": preview["filter_types"]})
+        config = root/"test.conf"
+        config.write_text(json.dumps(hifi.filter_config(cfg, "test_sink", 20)), encoding="utf8")
+        launch("pipewire", "-c", str(config))
+        with wave.open(str(root/"stim.wav"),"wb") as w:
+            w.setparams((2,2,48000,0,"NONE",""))
+            frames = bytearray()
+            for i in range(48000):
+                signal = int(13000 * math.sin(math.tau * frequency * i / 48000))
+                frames.extend(struct.pack("<hh", 0 if channel else signal, signal if channel else 0))
+            w.writeframes(frames)
+        args = ["--target","0","--rate","48000","--channels","2"]
+        recorder = launch("pw-cat", "-r", *args, str(root/"out.wav"))
+        player = launch("pw-cat", "-p", *args, str(root/"stim.wav"))
+        expected = ["pw-cat","pw-cat","vega_eq","vega_peq_playback"]
+        def ready():
+            names = [obj["info"]["props"].get("node.name") for obj in nodes()]
+            return sorted(n for n in names if n in expected) == expected
+        wait_for(ready, "Missing filter or test nodes")
+        for obj in nodes():
+            props = obj["info"]["props"]
+            name, kind = props.get("node.name"), props.get("media.class", "")
+            if name not in expected:
+                continue
+            if name == "vega_eq" and not shelf:
+                sink = str(obj["id"])
+                update = {"params":hifi.loudness_params(cfg, 80)}
+                command("pw-cli", "set-param", sink, "Props", json.dumps(update))
+                def applied():
+                    params = next(n["info"]["params"]["Props"] for n in nodes() if str(n["id"]) == sink)
+                    actual = {}
+                    for row in params:
+                        pairs = row.get("params", [])
+                        actual.update(zip(pairs[::2], pairs[1::2]))
+                    values = update["params"]
+                    return all(abs(actual.get(k, -99)-v) < 1e-5 for k,v in zip(values[::2],values[1::2]))
+                wait_for(applied, "Live loudness controls did not change")
+            direction = "Input" if kind.endswith("Sink") or kind.startswith("Stream/Input") else "Output"
+            config_port = {"direction":direction, "mode":"dsp",
+                           "format":{"mediaType":"audio", "mediaSubtype":"raw", "format":"F32P",
+                                     "rate":48000, "channels":2, "position":["FL","FR"]}}
+            command("pw-cli", "set-param", str(obj["id"]), "PortConfig", json.dumps(config_port))
+        wait_for(lambda:len(command("pw-link","-io").splitlines())>=8, "Missing stereo ports")
+        for ch in ("FL","FR"):
+            command("pw-link","vega_peq_playback:output_"+ch,"pw-cat:input_"+ch)
+            command("pw-link","pw-cat:output_"+ch,"vega_eq:playback_"+ch)
+        if player.wait(timeout=7):
+            raise RuntimeError("Test playback failed")
+        time.sleep(.15)
+        recorder.terminate()
+        recorder.wait(timeout=3)
+        with wave.open(str(root/"out.wav"),"rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (48000,2,2):
+                raise RuntimeError("Unexpected recorded format")
+            data = list(struct.iter_unpack("<hh", w.readframes(w.getnframes())))
+        energy = [sum(pair[i]**2 for pair in data) for i in (0,1)]
+        if shelf:
+            measured = 10*math.log10(energy[channel]/(48000*13000**2/2))
+            expected = preview["curve"][50 if frequency == 200 else 100] - preview["headroom"]
+            print(f"{shelf} {frequency} Hz expected={expected:.2f} measured={measured:.2f} dB")
+            return abs(measured-expected)
+        if energy[channel] < 48000 * 4000**2:
+            raise RuntimeError("Main channel lost or too quiet")
+        return math.sqrt(energy[1-channel]/energy[channel])
+
+
+def main() -> None:
+    for binary in ("pipewire","pw-link","pw-dump","pw-cli","pw-cat"):
+        if not shutil.which(binary):
+            sys.exit(f"Missing {binary}")
+    for channel, frequency, enabled, low, high in [
+            (0,200,False,0,.001), (0,200,True,.18,.24), (1,200,True,.18,.24), (0,6000,True,0,.025)]:
+        with tempfile.TemporaryDirectory(prefix="vega-dsp-") as directory:
+            result = run_lab(Path(directory), channel, frequency, enabled)
+        print(f"{'LR'[channel]} {frequency} Hz crossfeed={enabled} opposite/main={result:.4f}")
+        if not low <= result <= high:
+            sys.exit("Unexpected channel ratio")
+    for kind, frequency in [("LSC", 200), ("HSC", 2000)]:
+        with tempfile.TemporaryDirectory(prefix="vega-shelf-") as directory:
+            if run_lab(Path(directory), 0, frequency, False, kind) > .2:
+                sys.exit("Unexpected shelf response")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,23 @@
+[Unit]
+Description=Vega optional Home Assistant MQTT bridge
+ConditionUser=vega
+ConditionPathExists=/etc/vega/mqtt.conf
+PartOf=vega.service
+After=vega.service
+
+[Service]
+Type=simple
+Environment=VEGA_PORT=8080
+EnvironmentFile=/etc/vega/mqtt.conf
+LoadCredential=controller:/etc/vega/controller.key
+ExecCondition=/usr/bin/grep -Eq ',mqtt(,|$)' /etc/vega/modules.conf
+ExecStart=/usr/bin/python3 -B /opt/vega/panel/vega_mqtt.py --port ${VEGA_PORT} $VEGA_ARGS
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=6
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=vega.service

@@ -1,0 +1,20 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#14191b" android:padding="4dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="center_vertical">
+        <TextView android:id="@+id/song" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:text="ВЕГА 109" android:textColor="#f2f5f6" android:textSize="14sp"
+            android:paddingStart="8dp" android:paddingEnd="4dp" android:gravity="center_vertical"
+            android:maxLines="2" android:ellipsize="end" />
+        <ImageButton android:id="@+id/previous" android:layout_width="44dp" android:layout_height="match_parent"
+            android:layout_margin="2dp" android:src="@drawable/vega_prev" android:background="#292f33"
+            android:contentDescription="Назад" />
+        <ImageButton android:id="@+id/toggle" android:layout_width="44dp" android:layout_height="match_parent"
+            android:layout_margin="2dp" android:src="@drawable/vega_play" android:background="#246a63"
+            android:contentDescription="Воспроизведение" />
+        <ImageButton android:id="@+id/next" android:layout_width="44dp" android:layout_height="match_parent"
+            android:layout_margin="2dp" android:src="@drawable/vega_next" android:background="#292f33"
+            android:contentDescription="Вперёд" />
+    </LinearLayout>
+</LinearLayout>

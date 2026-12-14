@@ -1,0 +1,176 @@
+#!/usr/bin/python3 -I
+"""Pin one trusted USB filesystem. Executed manually by an administrator."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+UNIT = Path("/etc/systemd/system/mnt-vegausb.mount")
+RULE = Path("/etc/udev/rules.d/92-vega-usb.rules")
+MOUNT = Path("/mnt/vegausb")
+MARKER = "# Managed by vega-usb"
+UUID = re.compile(r"[a-fA-F0-9]{2,16}(?:-[a-fA-F0-9]{2,12}){0,4}")
+
+
+def run(*args: str) -> str:
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, timeout=40).stdout.strip()
+
+
+def render(uuid: str, properties: dict, device_unit: str, uid: int, gid: int) -> tuple[str, str]:
+    if not UUID.fullmatch(uuid) or properties.get("ID_FS_UUID") != uuid:
+        raise ValueError("Проверьте UUID раздела")
+    if properties.get("ID_BUS") != "usb" or properties.get("ID_FS_USAGE") != "filesystem":
+        raise ValueError("Выберите файловую систему на USB-накопителе")
+    fs = properties.get("ID_FS_TYPE")
+    if fs not in ("ext4", "vfat", "exfat", "ntfs"):
+        raise ValueError("Поддерживаются FAT, exFAT, NTFS (ntfs3) и ext4")
+    driver = "ntfs3" if fs == "ntfs" else fs
+    # Prevent journal replay on ext4. Never retry with writable or forced options.
+    options = "ro,nodev,nosuid,noexec,nosymfollow"
+    options += ",noload" if fs == "ext4" else f",uid={uid},gid={gid},dmask=0077,fmask=0177"
+    unit = f"""{MARKER}
+[Unit]
+Description=Vega read-only USB music
+BindsTo={device_unit}
+After={device_unit}
+JobTimeoutSec=30s
+
+[Mount]
+What=/dev/disk/by-uuid/{uuid}
+Where={MOUNT}
+Type={driver}
+Options={options}
+TimeoutSec=20s
+LazyUnmount=yes
+"""
+    rule = (MARKER + '\nACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", '
+            f'ENV{{ID_FS_UUID}}=="{uuid}", ENV{{ID_FS_TYPE}}=="{fs}", '
+            f'TAG+="systemd", ENV{{SYSTEMD_WANTS}}+="{UNIT.name}"\n')
+    return unit, rule
+
+
+def current(path: Path) -> str:
+    if path.is_symlink():
+        raise ValueError(f"Ссылка вместо файла {path}")
+    if not path.exists():
+        return ""
+    data = path.read_text("utf8")
+    if not data.startswith(MARKER + "\n"):
+        raise ValueError(f"Конфликт с существующим файлом {path}")
+    return data
+
+
+def write(path: Path, data: str) -> None:
+    if not data:
+        if current(path):
+            path.unlink()
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data.encode())
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, path)
+
+
+def check_owner(unit: str, lines: list[str], device: str) -> None:
+    """systemctl stop acts by path, even if a different volume now occupies it."""
+    entries = [line.split() for line in lines if len(line.split()) >= 10]
+    mounts = [row for row in entries if row[4] == str(MOUNT)]
+    if (not unit or len(mounts) != 1 or mounts[0][2:4] != [device, "/"]
+            or not {"ro", "nodev", "noexec", "nosuid", "nosymfollow"}.issubset(mounts[0][5].split(","))
+            or any(row[4].startswith(str(MOUNT) + "/") for row in entries)):
+        raise ValueError("Точка монтирования занята другим томом или её параметры изменились")
+
+
+def verify_mounted(unit: str) -> None:
+    prefix = "What=/dev/disk/by-uuid/"
+    uuid = next((line[len(prefix):] for line in unit.splitlines() if line.startswith(prefix)), "")
+    if not UUID.fullmatch(uuid):
+        raise ValueError("Точка монтирования занята")
+    dev = (Path("/dev/disk/by-uuid") / uuid).stat().st_rdev
+    lines = Path("/proc/self/mountinfo").read_text("utf8", errors="replace").splitlines()
+    check_owner(unit, lines, f"{os.major(dev)}:{os.minor(dev)}")
+
+
+def reload_units() -> None:
+    run("systemctl", "daemon-reload")
+    run("udevadm", "control", "--reload-rules")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["enable", "disable", "status"])
+    parser.add_argument("uuid", nargs="?")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    old, rule = current(UNIT), current(RULE)
+    if MOUNT.is_symlink():
+        raise ValueError("Путь к точке монтирования не должен быть ссылкой")
+    if MOUNT.is_mount():
+        verify_mounted(old)
+    if args.action == "status":
+        print("Настроен" if old else "Не настроен")
+        if old:
+            print(next(line for line in old.splitlines() if line.startswith("What=")))
+            print("Подключён" if MOUNT.is_mount() else "Отключён")
+        return
+    if not args.dry_run and os.geteuid() != 0:
+        parser.error("Требуется sudo")
+    if args.action == "disable":
+        if args.uuid:
+            parser.error("Для disable не нужен UUID")
+        if args.dry_run or not (old or rule):
+            print("Отключение автомонтирования Vega без изменения данных накопителя")
+            return
+        if old:
+            run("systemctl", "stop", UNIT.name)
+        write(RULE, "")
+        write(UNIT, "")
+        reload_units()
+        return
+    if not args.uuid or not UUID.fullmatch(args.uuid):
+        parser.error("Нужен UUID из lsblk -f")
+    device = "/dev/disk/by-uuid/" + args.uuid
+    if not Path(device).is_block_device():
+        raise ValueError("Раздел не подключён")
+    properties = dict(line.split("=", 1) for line in
+                      run("udevadm", "info", "--query=property", "--name", device).splitlines() if "=" in line)
+    device_unit = run("systemd-escape", "--path", "--suffix=device", device)
+    unit, udev = render(args.uuid, properties, device_unit, int(run("id", "-u", "vega")), int(run("id", "-g", "vega")))
+    if old and old != unit:
+        raise ValueError("Сначала отключите прежнюю привязку через sudo vega-usb disable")
+    if MOUNT.is_mount():
+        if old == unit and rule == udev:
+            print("Уже подключён")
+            return
+        raise ValueError("Точка монтирования занята")
+    if MOUNT.exists() and any(MOUNT.iterdir()):
+        raise ValueError("Каталог монтирования не пуст")
+    if run("lsblk", "--noheadings", "--nodeps", "--output", "MOUNTPOINTS", device):
+        raise ValueError("Раздел уже используется. Выберите свободный раздел")
+    if args.dry_run:
+        print(unit, udev, sep="\n")
+        return
+    MOUNT.mkdir(mode=0o755, exist_ok=True)
+    try:
+        write(UNIT, unit)
+        write(RULE, udev)
+        reload_units()
+        run("systemctl", "start", UNIT.name)
+    except (OSError, subprocess.SubprocessError):
+        if not MOUNT.is_mount():
+            write(RULE, rule)
+            write(UNIT, old)
+            reload_units()
+        raise
+    print("Подключено только для чтения. Откройте «Музыка» → USB.")
+
+
+if __name__ == "__main__":
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(f"vega-usb: {exc}")

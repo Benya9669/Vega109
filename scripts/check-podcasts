@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Exercise RSS → Vega → real mpv over loopback, with no audio device or internet."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from vega import podcasts
+from vega.app import AppConfig, VegaApp
+from vega.model import Track
+from vega.mpv import MpvClient
+from vega.web import create_app
+
+
+async def check(root: Path) -> None:
+    audio = root/"test.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=600",
+                    "-b:a", "128k", str(audio)], check=True, timeout=30)
+    wrapper = root/"test-player"
+    wrapper.write_text('#!/bin/sh\nexec '+shlex.quote(shutil.which("mpv"))+' "$@" --no-config --ao=null\n')
+    wrapper.chmod(0o700)
+    ranges = []
+
+    async def rss(request):
+        return web.Response(text="""<rss><channel><title>Local test</title>
+            <item><title>Episode</title><enclosure type="audio/mpeg" url="/media"/></item>
+            </channel></rss>""",content_type="application/rss+xml")
+
+    async def sound(request):
+        ranges.append(request.headers.get("Range", ""))
+        if request.http_range.start:
+            return web.FileResponse(audio, headers={"Content-Type":"audio/mpeg"})
+        # A local MP3 fixture fits in cache before the IPC seek. Throttle
+        # only the initial response to force a second HTTP range request.
+        response = web.StreamResponse(headers={"Content-Type":"audio/mpeg",
+            "Content-Length":str(audio.stat().st_size), "Accept-Ranges":"bytes"})
+        await response.prepare(request)
+        with audio.open("rb") as stream:
+            try:
+                while chunk := stream.read(16384):
+                    await response.write(chunk)
+                    await asyncio.sleep(.035)
+            except ConnectionResetError:
+                pass  # mpv replaced the first request with the seek
+        return response
+
+    origin = web.Application()
+    origin.router.add_get("/feed",rss)
+    origin.router.add_get("/media",sound)
+    config = AppConfig(str(root/"state"), str(root/"cache"), str(root))
+    app = VegaApp(config)
+    async with TestServer(origin) as source:
+        feed = str(source.make_url("/feed"))
+        media = str(source.make_url("/media"))
+
+        def fixture_url(value):
+            if value not in (feed,media):
+                raise ValueError("Unexpected network destination")
+            return value
+
+        server = None
+        client = MpvClient(root/"test.sock",mpv_bin=str(wrapper))
+        try:
+            with patch.object(podcasts,"public_url",fixture_url):
+                key = await app.podcasts.change("subscribe", {"url":feed})
+                track = Track.from_json(app.podcasts.page(key,0)["tracks"][0])
+                await app.player.add([track])
+                await app.player.seek(493.25)
+                await app.player.clear()
+                await app.state.close()
+                restored = VegaApp(config)
+                await restored.player.add([track])
+                start = restored.player.position
+                server = TestServer(create_app(restored))
+                await server.start_server()
+                config.port = server.port
+                await client.start()
+                restored.player.mpv = client
+                if not await restored.player.play():
+                    raise RuntimeError(restored.player.last_error)
+                for _ in range(60):
+                    await asyncio.sleep(.1)
+                    actual = await client.get_property("time-pos")
+                    if actual and actual >= start+.10:
+                        break
+                duration = await client.get_property("duration")
+                print("Bookmark", start, "mpv", actual, "duration", duration, "ranges", ranges)
+                if start != 493.25 or not (start+.10 <= actual <= start+1.5) or abs(duration-600) > .2:
+                    raise RuntimeError("Resume mismatch")
+                if not any(r.startswith("bytes=") and not r.startswith("bytes=0-") for r in ranges):
+                    raise RuntimeError("Expected HTTP range seek")
+                await restored.state.close()
+        finally:
+            await client.stop()
+            if server:
+                await server.close()
+            await app.state.close()
+
+
+if __name__ == "__main__":
+    for program in ("mpv","ffmpeg"):
+        if not shutil.which(program):
+            sys.exit("Missing "+program)
+    with tempfile.TemporaryDirectory(prefix="vega-podcast-") as directory:
+        asyncio.run(check(Path(directory)))
