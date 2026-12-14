@@ -16,6 +16,7 @@ from . import __version__
 from .state import atomic_write
 
 OTA_KEY = Path("/etc/vega/ota.pub")
+HISTORY = Path("/opt/vega/ota-history.json")
 OTA_JOB = Path("/run/vega-ota-job.json")
 KEY = Path("/etc/vega-update.pub")
 ARCHIVE = Path("/opt/vega/update.tar.gz")
@@ -107,6 +108,18 @@ def status() -> dict:
         job = json.loads(OTA_JOB.read_text())
         if job.get("system") and (not result["job"] or job["time"] >= result["job"]["time"]):
             result["job"] = {k:job[k] for k in ("stage","target","time","system")}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        pass
+    result["history"] = []
+    result["rollback"] = ""
+    try:
+        rows = json.loads(HISTORY.read_text())["history"][:10]
+        for row in rows:
+            version(row["target"])
+            version(row["previous"])
+            result["history"].append({k:row[k] for k in ("previous","target","manual","time")})
+        if rows and rows[0]["target"] == __version__ and not rows[0]["manual"] and OTA_KEY.is_file():
+            result["rollback"] = rows[0]["previous"]
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         pass
     return result

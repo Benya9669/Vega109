@@ -240,12 +240,14 @@ def execute(request: dict) -> dict:
     if OTA_JOB.exists() and json.loads(OTA_JOB.read_text()).get("stage") in (
             "pending","download","verify","packages","trial","rollback-running"):
         raise ValueError("Дождитесь завершения обновления")
-    if request.get("action") == "ota":
+    if request.get("action") in ("ota","rollback"):
         target = request.get("version")
         if (not isinstance(target,str) or not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?",target)
                 or not (ETC/"ota.pub").is_file()):
             raise ValueError("Проверьте версию и ключ OTA")
         info = {"stage":"pending","target":target,"time":int(time.time()),"system":True}
+        if request["action"] == "rollback":
+            info["rollback"] = True
         atomic_file(OTA_JOB,json.dumps(info))
         try:
             command("systemctl","--no-block","start","vega-ota.service")

@@ -729,7 +729,7 @@ def create_app(vega: VegaApp) -> web.Application:
     async def cover(request: web.Request) -> web.Response:
         cover_id = request.match_info["cover_id"]
         size = _int_param(request, "size", 500, 64, 1200)
-        cache_control = "public, max-age=86400"
+        cache_control = "private, no-cache"
         try:
             data, content_type = await vega.cover(cover_id, size)
         except ApiError:
@@ -981,18 +981,21 @@ def create_app(vega: VegaApp) -> web.Application:
                 return _json(await asyncio.to_thread(upgrade.releases, data.get("testing") is True))
             except (OSError, ValueError, TypeError):
                 raise ApiError("Не удалось проверить выпуски на GitHub. Проверьте сеть и повторите позже.", 502)
-        if action not in ("install", "local", "system"):
+        if action not in ("install", "local", "system", "rollback"):
             raise ApiError("Неизвестная команда обновления")
         if update_lock.locked():
             raise ApiError("Обновление уже запускается", 409)
         target = ""
-        if action in ("install","system"):
+        if action in ("install","system","rollback"):
             target = data.get("version")
             if not isinstance(target, str) or not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?",target):
                 raise ApiError("Неверная версия")
-            if upgrade.version(target) <= upgrade.version(__version__):
+            if action == "rollback":
+                if target != upgrade.status()["rollback"]:
+                    raise ApiError("Копия для отката недоступна",409)
+            elif upgrade.version(target) <= upgrade.version(__version__):
                 raise ApiError("Эта версия уже установлена или устарела", 409)
-            if action == "system":
+            if action in ("system","rollback"):
                 if not upgrade.OTA_KEY.is_file():
                     raise ApiError("Сначала установите подписанную версию Vega с ключом OTA",409)
                 confirm_password(request,data)
@@ -1005,12 +1008,12 @@ def create_app(vega: VegaApp) -> web.Application:
             job = upgrade.status()["job"] or {}
             if job.get("stage") in ("pending","download","verify","packages","trial","rollback-running") and (job.get("system") or time.time()-job["time"] < 300):
                 raise ApiError("Обновление уже выполняется", 409)
-            if action == "system":
+            if action in ("system","rollback"):
                 await vega.state.flush()
                 if vega.state.unsaved:
                     raise ApiError("Не удалось сохранить состояние и очередь",503)
                 try:
-                    return _json(await features.control({"action":"ota","version":target}),202)
+                    return _json(await features.control({"action":"rollback" if action=="rollback" else "ota","version":target}),202)
                 except ValueError as exc:
                     raise ApiError(str(exc),409) from exc
             upgrade.atomic_write(upgrade.STATE/"update-request", target)

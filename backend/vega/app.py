@@ -599,10 +599,16 @@ class VegaApp:
         async with self._transition(active is not None and bool(self._meter_sink())):
             return await self._rebuild_output_locked(active)
 
-    async def _rebuild_output_locked(self, active: Optional[UsbDac]) -> dict:
+    async def _rebuild_output_locked(self, active: Optional[UsbDac], *, preparing_input: bool = False) -> dict:
+        station_to_resume = None
         if self.inputs.kind:
+            if (self.inputs.kind == "radio" and self.active_dac and active
+                    and self.active_dac.uid == active.uid and not self.inputs.finished and not self._closing):
+                station_to_resume = next((s for s in self.state.settings["stations"]
+                                          if s["id"] == self.inputs.station_id), None)
             await self.inputs.stop()
-            self.inputs.error = "Сменился выход. Включите вход повторно."
+            if not station_to_resume:
+                self.inputs.error = "Сменился выход. Включите вход повторно."
         rate = self._target_rate()
         was_playing = self.player.playing
         if was_playing:
@@ -631,7 +637,21 @@ class VegaApp:
         self._output_sig = self._output_signature(active)
         if was_playing and active is not None:
             await self.player.play()
-        await self._source_tick_locked(force=True)
+        if station_to_resume:
+            self.inputs.error = "Радио остановлено. Проверьте маршрут и повторите запуск."
+            if active and info.get("route_ready") and not was_playing:
+                await self._sync_bluetooth_mute(True, force=True)
+                if not self._bt_mute_retry_at:
+                    try:
+                        await self.audio.use_source("radio")
+                        await self.inputs.start("radio", EQ_SINK if self.audio.eq_active else active.node_name,
+                                                station_to_resume)
+                        self.active_source = "radio"
+                    except (OSError,ValueError) as exc:
+                        log.warning("Radio restart failed: %s", type(exc).__name__)
+        # During input startup the queue is paused and Bluetooth must stay muted.
+        if not preparing_input:
+            await self._source_tick_locked(force=True)
         return info
 
     async def on_audio_refresh(self) -> None:
@@ -907,7 +927,8 @@ class VegaApp:
             if not settings["scrobble"]:
                 self.listening = Listening()
         elif action in ("start", "stop"):
-            async with self._control_lock:
+            # Never apply a graph captured before the source changed.
+            async with self._audio_lock, self._control_lock:
                 if action == "stop":
                     async with self._transition(bool(self.inputs.kind)):
                         await self.inputs.stop()
@@ -950,8 +971,8 @@ class VegaApp:
             await self.inputs.stop()
             self.active_source = kind
             if self.state.settings["hifi"].get("match_rate") and self._output_sig and self._output_sig[-1]:
-                # Release the previous file's clock before assigning the receiver.
-                await self._configure_output_locked(self.active_dac)
+                # Already inside the fade and both locks. Do not re-arbitrate before startup.
+                await self._rebuild_output_locked(self.active_dac, preparing_input=True)
                 await self._sync_bluetooth_mute(True, force=True)
                 if not self.active_dac or not self.audio.route_ready or self._bt_mute_retry_at:
                     raise ApiError("Проверьте маршрут звука", 409)

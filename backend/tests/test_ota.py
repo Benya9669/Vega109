@@ -110,3 +110,24 @@ def test_signed_release_roundtrip(worker, tmp_path):
         out.write(b"changed")
     with pytest.raises(subprocess.CalledProcessError):
         worker["verify"](tmp_path,pub)
+
+def test_previous_version_is_local_single_step_and_reversible_on_failure(worker,tmp_path):
+    marker, new, extra = (tmp_path/name for name in ("installed","new","extra"))
+    marker.write_text('__version__ = "1.0.0-rc20"')
+    new.write_text('__version__ = "1.0.0-rc21"')
+    worker.update(MARKER=marker,HISTORY=tmp_path/"history",healthy=lambda v: True)
+    old,target = "1.0.0-rc20","1.0.0-rc21"
+    worker["deploy"]({marker:(new,0o644), extra:(new,0o644)},target)
+    assert "records" not in worker["HISTORY"].read_text()
+    with pytest.raises(ValueError):
+        worker["previous_files"]("1.0.0-rc19",target)
+    files = worker["previous_files"](old,target)
+    worker["healthy"] = lambda v: False
+    with pytest.raises(RuntimeError):
+        worker["deploy"](files,old,manual=True)
+    assert worker["code_version"](marker) == target and extra.exists()
+    worker["healthy"] = lambda v: True
+    worker["deploy"](files,old,manual=True)
+    assert worker["code_version"](marker) == old and not extra.exists()
+    with pytest.raises(ValueError):
+        worker["previous_files"](target,old)

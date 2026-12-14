@@ -189,3 +189,40 @@ def test_radio_does_not_pass_address_to_subprocess(tmp_path, monkeypatch):
         await inputs.stop()
         assert not inputs.kind
     asyncio.run(run())
+
+def test_library_to_radio_clock_and_same_dac_recreation(tmp_path):
+    async def run():
+        app = VegaApp(AppConfig(str(tmp_path), str(tmp_path / "cache"), "."))
+        app.inputs.available["radio"] = True
+        item = station("Test", "https://a.example.org/stream")
+        app.state.settings.update(stations=[item],hifi={"match_rate":True})
+        app.active_source = "nextcloud"
+        app.active_dac = UsbDac("one",42,"usb","DAC")
+        app.player.queue = [Track("a","A",sample_rate=96000)]
+        app.player.index = 0
+        app.player.position = 55
+        app.player.playing = app.player.loaded = True
+        app.player.mpv = Mock(set_property=AsyncMock(),get_property=AsyncMock(return_value=True),cache_seconds=60)
+        app.audio.route_ready = True
+        app._output_sig = app._output_signature(app.active_dac)
+        assert app._output_sig[-1] == 96000
+        app._sync_bluetooth_mute = AsyncMock()
+        app.audio.configure_output = AsyncMock(return_value={"route_ready":True})
+        app.audio.use_source = AsyncMock()
+        app.audio.runner.run = AsyncMock(return_value=(0,"",""))
+        async def radio(url,sink):
+            await asyncio.Event().wait()
+        app.inputs._radio = radio
+        await app.music_command({"action":"start","kind":"radio","id":item["id"]})
+        assert app.audio.configure_output.await_args.args[-1] == 0
+        assert not app.player.playing and app.player.position == 55
+        assert app.inputs.kind == app.active_source == "radio"
+        app.audio.list_dacs = AsyncMock(return_value=[UsbDac("one",43,"usb","DAC")])
+        await app.on_audio_refresh()
+        assert app.inputs.station_id == item["id"] and not app.inputs.error
+        assert app.active_source == "radio" and not app.player.playing
+        app.audio.list_dacs.return_value = [UsbDac("two",44,"other","DAC")]
+        await app.on_audio_refresh()
+        assert not app.inputs.kind and app.inputs.error
+        await app.state.close()
+    asyncio.run(run())

@@ -37,6 +37,7 @@ final class SettingsDirectory {
         back.setCompoundDrawablePadding(a.dp(8));
         back.setVisibility(View.GONE);
         host.addView(back,3,new LinearLayout.LayoutParams(-2,a.dp(42)));
+        row(group("Первый запуск"),"diagnostic","Быстрая настройка","Выход, источник и проверка звука",null);
         LinearLayout sound = group("Звук");
         dac = row(sound,"usb","USB-ЦАП","Подключите USB-ЦАП",output);
         hifi = row(sound,"hifi","Hi-Fi","Обработка звука",processing);
@@ -112,6 +113,20 @@ final class SettingsDirectory {
         arrow.setImageDrawable(RemoteChrome.drawable(a,"chevron",17,MUTED));
         row.addView(arrow,a.dp(17),a.dp(17));
         row.setOnClickListener(v->{
+            if("Быстрая настройка".equals(title)) {
+                String[] steps={"1. Подключите USB-ЦАП","2. Выберите источники","3. Проверьте звук"};
+                new android.app.AlertDialog.Builder(a).setTitle(title).setItems(steps,(d,i)->{
+                    if(i==1) new ConsolePanel(a).manage("Модули");
+                    else {
+                        lastScroll=scroll.getScrollY();
+                        index.setVisibility(View.GONE);
+                        back.setVisibility(View.VISIBLE);
+                        panels.get(i==0?0:panels.size()-1).setVisibility(View.VISIBLE);
+                        scroll.post(()->scroll.scrollTo(0,0));
+                    }
+                }).setNegativeButton("Закрыть",null).show();
+                return;
+            }
             if(panel==null) {
                 ConsolePanel console=new ConsolePanel(a);
                 if("Эфир".equals(title)) console.music(); else console.manage(title);

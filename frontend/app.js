@@ -1941,6 +1941,8 @@ async function manage(panel) {
       <label class="inline-check"><input type="checkbox" id="include-rc"> Включая тестовые версии RC</label>
       ${key("check","Проверить на GitHub")}<div id="release-result"></div>
       ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}
+      ${data.history?.length?'<h3 class="eyebrow">История обновлений</h3>'+data.history.map(row=>'<p>'+esc(row.previous)+' → '+esc(row.target)+' · '+esc(new Date(row.time*1000).toLocaleString("ru-RU"))+'</p>').join(""):""}
+      ${data.rollback?'<label class="field">Пароль Vega для отката<input id="rollback-password" type="password" autocomplete="current-password"></label>'+key("rollback","Вернуть "+data.rollback):""}
       <h3 class="eyebrow">Android</h3><p>Первую версию пульта ru.vega109.app установите из <a href="https://github.com/Benya9669/Vega109/releases" target="_blank" rel="noopener noreferrer">выпусков GitHub</a>. Следующие обновления доступны в пульте.</p>`;
   } else if (panel==="modules") {
     body=`<p>${data.managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате."}</p>`;
@@ -2048,6 +2050,12 @@ async function manage(panel) {
       if(updates) {
         path="/api/update"; request=op==="local"?{}:{action:"install",version:latest};
         const password=$("#ota-password");
+        if(op==="rollback") {
+          const field=$("#rollback-password");
+          if(!field.value) throw new Error("Введите пароль Vega для отката");
+          request={action:"rollback",version:data.rollback,password:field.value};
+          field.value="";
+        }
         if(op==="install" && password) {
           if(!password.value) throw new Error("Введите пароль Vega");
           request={action:"system",version:latest,password:password.value};
@@ -2105,15 +2113,37 @@ async function manage(panel) {
 }
 
 const settingsGroups = [
+  ["Первый запуск", [["guide","diagnostic","Быстрая настройка"]]],
   ["Звук", [["dac","usb","USB-ЦАП"],["hifi","hifi","Hi-Fi"],["eq","eq","Эквалайзер"]]],
   ["Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
   ["Интерфейс", [["display","display","Экран плеера"]]],
   ["Система", [["modules","inputs","Модули"],["updates","link","Обновления"],["system","diagnostic","Система и копии"],["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
 ];
 
+function setupGuide() {
+  const d=$("#manage-dialog"), s=App.snapshot;
+  const steps=[["dac","1. Подключите USB-ЦАП",s.output.active?.description||"Проверьте кабель и выберите выход"],
+    ["modules","2. Выберите источники","Включите нужные модули, затем настройте их в разделе «Источники»"],
+    ["diagnostics","3. Проверьте звук","Запустите музыку на небольшой громкости и проверьте путь сигнала"]];
+  d.innerHTML='<div class="card-head"><h2>Быстрая настройка</h2><button class="button" data-guide="close">Закрыть</button></div>'+
+    steps.map(([id,title,tip])=>'<button class="setting-row" data-guide="'+id+'"><span><strong>'+title+
+      '</strong><small>'+esc(tip)+'</small></span>'+icon("chevron")+'</button>').join("");
+  d.onchange=null;
+  d.onclick=event=>{
+    const item=event.target.closest("[data-guide]");
+    if(!item) return;
+    d.close();
+    const id=item.dataset.guide;
+    if(id==="modules") manage(id).catch(e=>toast(e.message));
+    else if(id!=="close") openPanel(id);
+  };
+  d.showModal();
+}
+
 function settingsIndex(s) {
   const bt=s.bluetooth, out=s.output;
   const hints={
+    guide:"Выход, источник и проверка звука",
     dac: out.active?.description || "Подключите USB-ЦАП",
     hifi: ({direct:"Прямой выход",graphic:"Графический эквалайзер",parametric:"Параметрический эквалайзер"})[out.hifi?.mode] || "Обработка звука",
     eq: out.equalizer?.active?"8 полос · включён":"8 полос и пресеты",
@@ -2860,7 +2890,9 @@ document.addEventListener("click", async (event) => {
         await toggleMute();
         break;
       case "manage": await manage(button.dataset.panel); break;
-      case "settings-open": openPanel(button.dataset.panel); break;
+      case "settings-open":
+        if(button.dataset.panel==="guide") setupGuide(); else openPanel(button.dataset.panel);
+        break;
       case "settings-back": openPanel(""); break;
       case "library-choose": chooseLibrary(); break;
       case "library-close": $("#library-chooser").close(); break;

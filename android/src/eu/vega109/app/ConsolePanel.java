@@ -416,6 +416,27 @@ final class ConsolePanel {
         },a::notifyError));
         if(data.optBoolean("local")) key("Установить локальный пакет",()->confirm("Проверить подпись и обновить Vega?","/api/update",json()));
         key("Обновить статус",()->{ if(dialog!=null) dialog.dismiss(); manage("Обновления"); });
+        JSONArray history=data.optJSONArray("history");
+        if(history!=null && history.length()>0) {
+            section("История обновлений");
+            for(int i=0;i<history.length();i++) {
+                JSONObject row=history.optJSONObject(i);
+                if(row!=null) note(row.optString("previous")+" → "+row.optString("target")+" · "+
+                    java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(row.optLong("time")*1000)));
+            }
+        }
+        String previous=data.optString("rollback","");
+        if(!previous.isEmpty()) key("Вернуть "+previous,()->{
+            EditText password=a.field("Пароль Vega для отката");
+            password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            password.setSaveEnabled(false);
+            new AlertDialog.Builder(a).setTitle("Вернуть "+previous+" и перезапустить Vega?")
+                .setView(password).setNegativeButton("Отмена",null).setPositiveButton("Вернуть",(d,k)->{
+                    JSONObject req=json("action","rollback","version",previous,"password",password.getText().toString());
+                    password.setText("");
+                    a.post("/api/update",req,r->{dialog.dismiss();manage("Обновления");},a::notifyError);
+                }).show();
+        });
         AppUpdate android=new AppUpdate(a);
         section("Android");
         note("Пульт "+android.version()+" · "+a.getPackageName());

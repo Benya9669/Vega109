@@ -9,6 +9,7 @@ import logging
 import os
 import secrets
 import ssl
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -157,6 +158,9 @@ class NextcloudClient:
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.secret = secret.encode("utf-8")
+        self._cover_scope = hmac.new(self.secret, json.dumps(
+            [self.base_url,self.username,self.api_key]).encode(),hashlib.sha256).hexdigest()
+        self._cover_locks = [asyncio.Lock() for _ in range(32)]
         self._own_session = session is None
         self._session = session
         self.timeout = timeout
@@ -553,12 +557,17 @@ class NextcloudClient:
         }
 
     async def cover(self, cover_id: str, size: int = 500) -> tuple[bytes, str]:
-        cache_key = hashlib.sha256(f"{cover_id}:{size}".encode("utf-8")).hexdigest()
+        cache_key = hashlib.sha256(f"{self._cover_scope}:{cover_id}:{size}".encode()).hexdigest()
+        async with self._cover_locks[int(cache_key[:2],16) % len(self._cover_locks)]:
+            return await self._cached_cover(cache_key,cover_id,size)
+
+    async def _cached_cover(self, cache_key: str, cover_id: str, size: int) -> tuple[bytes,str]:
         cache_path = self.cache_dir / cache_key
         if cache_path.exists():
             try:
-                cached = cache_path.read_bytes()
-                return cached, _sniff_image(cached)
+                cached = await asyncio.to_thread(cache_path.read_bytes)
+                if _sniff_image(cached).startswith("image/"):
+                    return cached, _sniff_image(cached)
             except OSError:
                 pass
         if self._session is None:
@@ -571,17 +580,25 @@ class NextcloudClient:
             async with self._session.get(url, params=query, timeout=aiohttp.ClientTimeout(total=20)) as response:
                 if response.status != 200:
                     raise _friendly_http_error(response.status, "getCoverArt")
-                data = await response.read()
+                buf = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    if len(buf)+len(chunk) > 8*1024*1024:
+                        raise NextcloudError("Обложка слишком большая")
+                    buf.extend(chunk)
+                data = bytes(buf)
         except NextcloudError:
             raise
         except Exception as exc:
             raise NextcloudError("Не удалось загрузить обложку", hint=_safe_error_text(exc)) from exc
-        if len(data) > 8 * 1024 * 1024:
-            raise NextcloudError("Обложка слишком большая")
         content_type = _sniff_image(data)
+        if not content_type.startswith("image/"):
+            raise NextcloudError("Сервер не вернул изображение")
+        def store():
+            with tempfile.NamedTemporaryFile(dir=self.cache_dir,delete=False) as tmp:
+                tmp.write(data)
+            os.replace(tmp.name,cache_path)
         try:
-            cache_path.write_bytes(data)
-            os.chmod(cache_path, 0o600)
+            await asyncio.to_thread(store)
         except OSError:
             pass
         return data, content_type

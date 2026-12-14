@@ -28,6 +28,9 @@ class Collection:
             scope TEXT, id TEXT, metadata TEXT, terms TEXT, played INTEGER DEFAULT 0,
             plays INTEGER DEFAULT 0, starred INTEGER DEFAULT 0, indexed INTEGER DEFAULT 0,
             PRIMARY KEY(scope,id))""")
+        db.execute("CREATE INDEX IF NOT EXISTS songs_by_title ON songs(scope,terms,id)")
+        db.execute("CREATE INDEX IF NOT EXISTS songs_by_history ON songs(scope,played DESC,id) WHERE played>0")
+        db.execute("CREATE INDEX IF NOT EXISTS songs_by_star ON songs(scope,terms,id) WHERE starred=1")
         return db
 
     def save(self, scope: str, items: list[dict], action: str = "index", generation: int = 0) -> None:

@@ -1,3 +1,3 @@
 """Vega — headless network audio player for Orange Pi."""
 
-__version__ = "1.0.0-rc20"
+__version__ = "1.0.0-rc21"

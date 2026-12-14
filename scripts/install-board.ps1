@@ -11,7 +11,11 @@ $ErrorActionPreference = 'Stop'
 if (!$ReleaseDir) {
     $ReleaseDir = $PSScriptRoot
     if ((Split-Path -Leaf $PSScriptRoot) -eq 'scripts') {
-        $ReleaseDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\rc19'
+        $repo = Split-Path -Parent $PSScriptRoot
+        $versionFile = Join-Path $repo 'backend\vega\__init__.py'
+        $version = [regex]::Match([IO.File]::ReadAllText($versionFile), '__version__ = "(\d+\.\d+\.\d+(?:-rc\d+)?)"').Groups[1].Value
+        if (!$version) { throw 'Cannot determine Vega version.' }
+        $ReleaseDir = Join-Path (Join-Path $repo 'dist') ($version -replace '^.*-(rc\d+)$','$1')
     }
 }
 $files = @(Get-ChildItem -LiteralPath $ReleaseDir -File | Where-Object {

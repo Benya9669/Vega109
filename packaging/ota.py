@@ -19,6 +19,7 @@ BASE = Path("/var/lib/vega-ota")
 JOURNAL = BASE / "trial.json"
 JOB = Path("/run/vega-ota-job.json")
 KEY = Path("/etc/vega/ota.pub")
+HISTORY = Path("/opt/vega/ota-history.json")
 MARKER = Path("/opt/vega/backend/vega/__init__.py")
 PORT = int(os.environ.get("VEGA_PORT", "8080"))
 LIMIT = 64 * 1024**2
@@ -275,15 +276,52 @@ def healthy(target: str) -> bool:
     return False
 
 
-def deploy(files: dict, target: str) -> None:
+def remember(txn: dict, manual: bool) -> None:
+    try:
+        history = json.loads(HISTORY.read_text())["history"]
+    except FileNotFoundError:
+        history = []
+    row = {"previous":txn["previous"],"target":txn["target"],"manual":manual,"time":int(time.time())}
+    # The root-only manifest holds paths. Publish versions only.
+    atomic(BASE/"last.json",txn)
+    atomic(HISTORY,{"history":[row,*history[:9]]},0o644)
+
+
+def previous_files(target: str, current: str) -> dict:
+    txn = json.loads((BASE/"last.json").read_text())
+    row = json.loads(HISTORY.read_text())["history"][0]
+    if (row["manual"] or row["target"] != current or row["previous"] != target
+            or txn["target"] != current or txn["previous"] != target or version(target) >= version(current)):
+        raise ValueError("No matching rollback")
+    saved = BASE/txn["saved"]
+    if saved.parent != BASE or saved.is_symlink() or json.loads((saved/"manifest.json").read_text()) != txn:
+        raise ValueError("Invalid backup manifest")
+    files = {}
+    for index,(dest,mode) in enumerate(txn["records"]):
+        src = saved/str(index) if mode is not None else None
+        if src and (not src.is_file() or src.is_symlink()):
+            raise ValueError("Incomplete backup")
+        files[Path(dest)] = (src,mode)
+    if code_version(files[MARKER][0]) != target:
+        raise ValueError("Invalid backup version")
+    return files
+
+
+def deploy(files: dict, target: str, manual: bool = False) -> None:
     backup(files,target)
     try:
         user("stop","vega.service")
         for path,(src,mode) in files.items():
-            replace_file(src,path,mode)
+            if src is None and manual:
+                path.unlink(missing_ok=True)
+                sync_dir(path.parent)
+            else:
+                replace_file(src,path,mode)
         reload_services()
         if not healthy(target):
             raise RuntimeError("New Vega service failed readiness check")
+        if MARKER in files:
+            remember(json.loads(JOURNAL.read_text()),manual)
     except Exception:
         restore()
         raise
@@ -295,13 +333,20 @@ def deploy(files: dict, target: str) -> None:
 def apply() -> None:
     job = json.loads(JOB.read_text())
     target = job["target"]
-    if job["stage"] != "pending" or version(target) <= version(code_version(MARKER)):
+    manual = job.get("rollback") is True
+    current = code_version(MARKER)
+    if job["stage"] != "pending" or (not manual and version(target) <= version(current)):
         raise ValueError("Stale system update")
     if JOURNAL.exists() or not KEY.is_file() or KEY.is_symlink() or KEY.stat().st_uid or KEY.stat().st_mode & 0o022:
         raise ValueError("Check trust and recovery state")
     BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
     if min(shutil.disk_usage(p).free for p in (BASE,MARKER.parent,"/usr","/etc")) < 4*LIMIT:
         raise ValueError("Insufficient space for rollback")
+    if manual:
+        files = previous_files(target,current)
+        status("rollback-running",target)
+        deploy(files,target,manual=True)
+        return
     with tempfile.TemporaryDirectory(dir=BASE) as folder:
         dest=Path(folder)
         status("download",target)

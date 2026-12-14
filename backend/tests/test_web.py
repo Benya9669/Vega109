@@ -167,6 +167,11 @@ async def _run(tmp_path: Path):
                 vega._testing = False
                 assert (await client.post("/api/update",headers=headers,json=ota)).status == 202
                 control.assert_awaited_once_with({"action":"ota","version":"1.99.0"})
+                back = {"action":"rollback","version":"1.0.0-rc19","password":"ignored"}
+                assert (await client.post("/api/update",headers=headers,json=back)).status == 409
+                with patch("vega.upgrade.status",return_value={"job":None,"rollback":back["version"]}):
+                    assert (await client.post("/api/update",headers=headers,json=back)).status == 202
+                    control.assert_awaited_with({"action":"rollback","version":"1.0.0-rc19"})
         modules = await (await client.get("/api/modules")).json()
         rows = {r["id"]:r for r in modules["items"]}
         assert rows["nextcloud"]["installed"] and rows["tidal"]["pending"]

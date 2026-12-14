@@ -162,7 +162,10 @@ async def _run_auth_test(tmp_path: Path):
         assert tracks[0].to_json()["sample_rate"] == 96000
         assert tracks[0].bitrate == 980
         assert abs(tracks[0].replay_gain["track_gain"] + 6.5) < 0.01
-        cover, ctype = await modern.cover("album-3", 100)
+        before = len(requests)
+        covers = await asyncio.gather(*(modern.cover("album-3",100) for _ in range(5)))
+        assert len(requests) == before + 1 and len(set(covers)) == 1
+        cover, ctype = covers[0]
         assert cover.startswith(b"\xff\xd8\xff")
         assert ctype == "image/jpeg"
         token = modern.make_stream_token("track-1")
