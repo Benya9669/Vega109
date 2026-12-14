@@ -127,7 +127,8 @@ def test_packaged_client(tmp_path, monkeypatch):
                                        permissions=None)),
             "search": dict(result=dict(searchRequestId="1", text="test", tracks=dict(
                 type="track", total=1, perPage=20, order=0,
-                results=[dict(id="13", title="Test", available=True)]))),
+                results=[dict(id="13", title="Test", available=True,
+                              coverUri="music-avatars.music.yandex.net/get-music-content/1/test/%%")]))),
             "get-file-info": dict(result=dict(downloadInfo=dict(trackId="13", quality="lossless",
                 codec="flac", bitrate=950, transport="raw", url=url, urls=[url]))),
         }
@@ -144,6 +145,7 @@ def test_packaged_client(tmp_path, monkeypatch):
         restored = ym.YandexMusic(music.path, music.secret.decode())
         item, = (await restored.browse({"action": "search", "query": "test"}))["items"]
         assert item["title"] == "Test"
+        assert restored.art[item["id"]].startswith("music-avatars.music.yandex.net/")
         ticket = restored.stream_path(item["id"]).split("/")[-1]
         assert await restored.stream(ticket) == ym.Stream(url, "flac")
         station, songs = await restored.start_station({})
@@ -322,3 +324,41 @@ def test_artwork_metadata_and_recovery(tmp_path, monkeypatch):
     assert ym.artwork_uri(Record(cover=Record(items_uri=["//" + uri + "%%"]))) == uri + "%%"
     for host in ("avatars.yandex.net.example.com", "avatars.yandex.net@localhost", "avatars.yandex.ru:80"):
         assert not ym.artwork_uri(Record(cover_uri=host + "/test"))
+
+
+def test_music_avatars_tracks_cards_and_restored_queue(tmp_path, monkeypatch):
+    from vega.collection import Collection
+
+    music = ym.YandexMusic(tmp_path / "session", secrets.token_hex())
+    music._bind("2", secrets.token_hex())
+    music.api = Mock()
+    uri = "music-avatars.music.yandex.net/get-music-content/18132539/4be5b15e.a.40982327-1/"
+    entry = song(148366228)
+    entry.cover_uri = uri + "%%"
+    music.api.tracks.return_value = [entry]
+    fetch = AsyncMock(return_value=(b"jpeg", ""))
+    monkeypatch.setattr(ym.podcasts, "fetch", fetch)
+    monkeypatch.setattr(ym, "thumbnail", lambda data, size: data)
+
+    track = music._track(entry)
+    assert music.art[track["id"]] == entry.cover_uri
+    assert asyncio.run(music.cover(track["cover_art"][7:], 700)) == b"jpeg"
+    fetch.assert_awaited_once_with("https://" + uri + "600x600")
+    music.api.tracks.assert_not_called()
+    card = music._card(Record(id=1, title="Album", cover_uri="https://" + uri + "%25%25"), "album")
+    assert asyncio.run(music.cover(card["cover_art"][7:], 96)) == b"jpeg"
+    fetch.assert_awaited_with("https://" + uri + "200x200")
+
+    legacy = dict(track, cover_art=None)
+    catalogue = Collection(tmp_path / "history.sqlite")
+    catalogue.save(music.scope, [legacy], "played")
+    saved, = catalogue.page((music.scope,), "history", "", 0)["items"]
+    music.art.clear()
+    assert saved["cover_art"] == Track.from_json(legacy).to_json()["cover_art"] == track["cover_art"]
+    assert asyncio.run(music.cover(saved["cover_art"][7:], 300)) == b"jpeg"
+    music.api.tracks.assert_called_once_with(["148366228"])
+    fetch.assert_awaited_with("https://" + uri + "600x600")
+    assert Track.from_json(dict(legacy, source="nextcloud")).to_json()["cover_art"] is None
+    for host in ("music-avatars.music.yandex.net.local", "music-avatars.music.yandex.net@localhost",
+                 "music-avatars.music.yandex.net:443", "other.music.yandex.net"):
+        assert not ym.artwork_uri(Record(cover_uri="https://" + host + "/cover/%%"))

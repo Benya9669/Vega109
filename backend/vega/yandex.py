@@ -60,6 +60,13 @@ def media_url(url: str) -> str:
     return url
 
 
+# Search and tracks() can return different CDN hosts for the same album.
+_ARTWORK_PATH = re.compile(
+    r"(?:avatars(?:\.mds)?\.yandex\.(?:net|ru|com)|music-avatars\.music\.yandex\.net)/[\w.%/-]+",
+    re.ASCII,
+)
+
+
 def artwork_uri(obj) -> str | None:
     """Keep only trusted avatar paths, including playlist mosaics and album art."""
     for item in (obj, *(getattr(obj, "albums", None) or [])):
@@ -69,7 +76,7 @@ def artwork_uri(obj) -> str | None:
             if not isinstance(uri, str) or len(uri) > 1024:
                 continue
             path = uri.strip().removeprefix("https://").removeprefix("//")
-            if re.fullmatch(r"avatars(?:\.mds)?\.yandex\.(?:net|ru|com)/[\w.%/-]+", path, re.ASCII):
+            if _ARTWORK_PATH.fullmatch(path):
                 return path.replace("%25%25", "%%")
     return None
 

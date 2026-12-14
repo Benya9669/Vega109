@@ -9,6 +9,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from .model import restore_cover_art
+
 
 class Collection:
     def __init__(self, path: Path):
@@ -67,5 +69,5 @@ class Collection:
                 WHERE scope IN ({",".join("?" for _ in scopes)}) AND {where} AND instr(terms,?)>0
                 ORDER BY {order},scope,id LIMIT 101 OFFSET ?""",
                 (*scopes, query.strip().casefold(), offset)).fetchall()
-        return {"items": [dict(json.loads(meta), starred=bool(star), plays=plays)
+        return {"items": [dict(restore_cover_art(json.loads(meta)), starred=bool(star), plays=plays)
                           for meta, star, plays in rows[:100]], "has_more": len(rows) > 100}

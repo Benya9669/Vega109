@@ -29,6 +29,13 @@ def _opt_float(value: Any) -> Optional[float]:
         return None
 
 
+def restore_cover_art(track: dict) -> dict:
+    """Rebuild the local artwork reference for old queue and history entries."""
+    if track.get("source") == "yandex" and not track.get("cover_art"):
+        track["cover_art"] = "ym-art-" + str(track["id"])
+    return track
+
+
 @dataclass
 class Track:
     id: str
@@ -73,7 +80,7 @@ class Track:
             data["bit_depth"] = self.bit_depth
         if self.sample_rate is not None:
             data["sample_rate"] = self.sample_rate
-        return data
+        return restore_cover_art(data)
 
     @classmethod
     def from_json(cls, data: dict) -> "Track":
