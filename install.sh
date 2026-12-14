@@ -4,7 +4,7 @@
 #   --tui  открыть меню в терминале, в том числе с --check
 #   --non-interactive  использовать сохранённый или стандартный набор
 #   --modules=LIST  core, default, all или список через запятую
-#   bluetooth,smb,mdns,airplay,dlna,oled,panel,mqtt (ядро включено всегда)
+#   bluetooth,smb,mdns,airplay,dlna,oled,panel,mqtt,ldac (ядро включено всегда)
 #   --check  только проверка, без установки
 #   --offline  подготовка образа без запуска служб и меню
 #   VEGA_KEEP_USER_AUDIO=1  сохранить звук других пользователей
@@ -144,12 +144,22 @@ done
 # shellcheck source=packaging/install-modules.sh
 source "$ROOT/packaging/install-modules.sh"
 read_modules
-if [[ $ui == --tui || ( $ui == auto && $CHECK == 0 && $OFFLINE == 0 && -z $module_request && -t 0 && -t 1 && ${TERM:-dumb} != dumb ) ]]; then
-  if [[ ! -t 0 || ! -t 1 || ${TERM:-dumb} == dumb || $OFFLINE == 1 ]]; then
+if [[ $ui == --tui || ( $ui == auto && $CHECK == 0 && $OFFLINE == 0 && -z $module_request && -t 0 && -t 1 ) ]]; then
+  if [[ ! -t 0 || ! -t 1 || $OFFLINE == 1 ]]; then
     warn "Для --tui нужен терминал (ssh -t) без --offline. Для скрипта укажите --modules=..."
     exit 2
   fi
+  # Windows OpenSSH can allocate a real PTY without sending TERM.
+  if [[ ${TERM:-dumb} == dumb ]]; then export TERM=xterm-256color; fi
   module_menu
+fi
+ldac_bundle="$ROOT/dist/vega-ldac-pipewire-1.6.9-arm64.tgz"
+if has_module ldac; then
+  printf '%s  %s\n' '460439c07f788d63e6012697ceb614b11c36887c4dc137d8235788e973a34a43' "$ldac_bundle" | sha256sum --check --status ||
+    { warn "Архив LDAC отсутствует или повреждён"; exit 1; }
+  if ! bash "$ROOT/scripts/vega-ldac" --compatible; then
+    warn "LDAC требует Debian ARM64 и PipeWire 1.6.9. Проверим ещё раз после установки пакетов. Автоперехода на backports нет."
+  fi
 fi
 plan_modules
 for unit in "${vega_units[@]}"; do
@@ -290,6 +300,13 @@ chmod -R a+rX /opt/vega /usr/share/vega
 
 detail "Устанавливаем службы systemd и утилиты диагностики"
 install -d -m 0755 /etc/vega
+ldac_previous=0
+if grep -qsE ',ldac(,|$)' "$module_file"; then ldac_previous=1; fi
+if has_module ldac && ! bash "$ROOT/scripts/vega-ldac" --compatible; then
+  warn "Пропускаем локальный LDAC. Версия PipeWire или архитектура не подходит. См. packaging/ldac/README.md"
+  modules=${modules/,ldac/}
+  ldac_previous=0
+fi
 module_tmp=$(mktemp /etc/vega/modules.conf.XXXXXX)
 printf 'VEGA_MODULES=%s\n' "$modules" > "$module_tmp"
 chmod 0644 "$module_tmp"
@@ -338,6 +355,18 @@ install -m 0755 "$ROOT/scripts/vega-status" /usr/local/bin/vega-status
 install -m 0755 "$ROOT/scripts/vega-restart" /usr/local/bin/vega-restart
 install -m 0755 "$ROOT/scripts/vega-logs" /usr/local/bin/vega-logs
 install -m 0755 "$ROOT/scripts/vega-ldac" /usr/local/bin/vega-ldac
+
+if has_module ldac; then
+  log "Проверяем и подключаем декодер LDAC 1.6.9"
+  (
+    stage_ldac=$(mktemp -d)
+    trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage_ldac"' EXIT
+    tar -xzf "$ldac_bundle" --no-same-owner -C "$stage_ldac"
+    /usr/local/bin/vega-ldac enable "$stage_ldac/vega-ldac-pipewire-1.6.9-arm64"
+  )
+elif (( ldac_previous )) && [[ -L /etc/systemd/user-generators/vega-ldac-generator ]]; then
+  step "Отключение локального декодера LDAC" /usr/local/bin/vega-ldac disable
+fi
 
 # Keep all Vega units and the optional Avahi advertisement on the same port.
 sed -i "s/VEGA_PORT=8080/VEGA_PORT=$PORT/" /etc/systemd/user/vega.service /etc/systemd/user/vega-update.service \

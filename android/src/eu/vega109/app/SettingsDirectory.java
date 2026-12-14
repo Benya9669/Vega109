@@ -21,7 +21,7 @@ final class SettingsDirectory {
     private final Button back;
     private final List<View> panels = new ArrayList<>();
     private final TextView dac, hifi, eq, bt, cloud, smb, music, dav;
-    private final View davRow;
+    private final View davRow, btRow, smbRow, btPanel, smbPanel;
     private int lastScroll;
 
     SettingsDirectory(MainActivity activity, LinearLayout host, ScrollView scroll, LinearLayout output,
@@ -43,9 +43,13 @@ final class SettingsDirectory {
         eq = row(sound,"eq","Эквалайзер","8 полос и пресеты",equalizer);
         LinearLayout inputs = group("Источники");
         bt = row(inputs,"bt","Bluetooth","Сопряжение и кодеки",receiver);
+        btPanel=receiver;
+        btRow=inputs.getChildAt(inputs.getChildCount()-1);
         music = row(inputs,"radio","Эфир","Радио, подкасты, входы и будильник",null);
         cloud = row(inputs,"cloud","Nextcloud Music","Настроить подключение",nextcloud);
         smb = row(inputs,"folder","SMB / NAS","Сетевая папка",nas);
+        smbPanel=nas;
+        smbRow=inputs.getChildAt(inputs.getChildCount()-1);
         dav = row(inputs,"cloud","WebDAV","Облачная папка",webdav);
         davRow = inputs.getChildAt(inputs.getChildCount()-1);
         row(group("Интерфейс"),"display","Экран плеера","Подсветка, затухание и ночной режим",display);
@@ -123,6 +127,10 @@ final class SettingsDirectory {
     }
 
     void update(JSONObject s) {
+        btRow.setVisibility(a.moduleEnabled("bluetooth")?View.VISIBLE:View.GONE);
+        smbRow.setVisibility(a.moduleEnabled("smb")?View.VISIBLE:View.GONE);
+        if ((btRow.getVisibility()==View.GONE && btPanel.getVisibility()==View.VISIBLE) ||
+            (smbRow.getVisibility()==View.GONE && smbPanel.getVisibility()==View.VISIBLE)) goBack();
         JSONObject out=object(s,"output"), phone=object(s,"bluetooth"), nc=object(s,"nextcloud");
         dac.setText(value(object(out,"active"),"description","Подключите USB-ЦАП"));
         String mode=object(out,"hifi").optString("mode");

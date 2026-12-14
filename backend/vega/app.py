@@ -503,7 +503,7 @@ class VegaApp:
                     levels = hifi.source_levels(data.get("levels"))
                 except ValueError as exc:
                     raise ApiError(str(exc)) from exc
-                for name in ("podcast", "webdav"):
+                for name in hifi.SOURCES:
                     if name not in data["levels"]:
                         levels[name] = settings.get("source_levels", {}).get(name, 100)
                 settings["source_levels"] = levels
@@ -1612,6 +1612,8 @@ class VegaApp:
         )
         snapshot = {
             "app": "vega",
+            "modules": {name: self.config.enabled(name) for name in
+                        ("bluetooth", "smb", "airplay", "dlna", "mdns", "oled", "panel", "mqtt", "ldac")},
             "version": __version__,
             "ready": self.ready,
             "setup": self.auth.configured,
@@ -1741,6 +1743,8 @@ class VegaApp:
                 break
 
     def index_library(self, source: str) -> None:
+        if source == "smb" and not self.config.enabled("smb"):
+            raise ApiError("Модуль SMB отключён в установщике Vega", 409)
         if source not in ("nextcloud", "smb", "usb", "webdav"):
             raise ApiError("Нет индекса для этого источника")
         scope = self.scope(source)
@@ -1995,6 +1999,8 @@ class VegaApp:
         }
         report = {
             "app": "vega",
+            "modules": {name: self.config.enabled(name) for name in
+                        ("bluetooth", "smb", "airplay", "dlna", "mdns", "oled", "panel", "mqtt", "ldac")},
             "version": __version__,
             "uptime": int(time.time() - self.started_at),
             "python": sys.version.split()[0],

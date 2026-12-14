@@ -488,6 +488,7 @@ final class PlayerScreen {
             sourceLabel=sourceLabel.replace("Bluetooth","BT");
         activity.inputStatus("●  "+sourceLabel);
         for (int i = 0; i < MODES.length; i++) {
+            modeButtons[i].setVisibility(activity.moduleEnabled(MODES[i]) ? View.VISIBLE : View.GONE);
             modeButtons[i].setEnabled(true);
             metal(modeButtons[i], MODES[i].equals(external?"air":sources.optString("mode")));
         }

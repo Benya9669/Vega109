@@ -54,7 +54,7 @@ Section: sound
 Priority: optional
 Maintainer: Vega <vega@localhost>
 Depends: bash, systemd, dbus-user-session, iproute2, python3 (>= 3.11), python3-aiohttp, python3-mutagen, mpv, ffmpeg, pipewire, pipewire-pulse, wireplumber, rtkit, python3-pil, tap-plugins, pulseaudio-utils, alsa-utils, ca-certificates, curl, openssl
-Suggests: python3-dbus, libspa-0.2-bluetooth, bluez, bluez-tools, bluez-obexd, acl, cifs-utils, avahi-daemon, shairport-sync, gmediarender, gstreamer1.0-pulseaudio, gstreamer1.0-plugins-good, gstreamer1.0-libav, python3-libgpiod, gpiod, python3-evdev, python3-paho-mqtt
+Suggests: binutils, python3-dbus, libspa-0.2-bluetooth, bluez, bluez-tools, bluez-obexd, acl, cifs-utils, avahi-daemon, shairport-sync, gmediarender, gstreamer1.0-pulseaudio, gstreamer1.0-plugins-good, gstreamer1.0-libav, python3-libgpiod, gpiod, python3-evdev, python3-paho-mqtt
 Description: Vega headless audio player installer for Armbian
  Run sudo vega-install explicitly to configure the player.
 """)

@@ -286,7 +286,9 @@ def create_app(vega: VegaApp) -> web.Application:
         view = request.query.get("view", "all")
         if view not in ("favorites", "history", "top", "all"):
             return _error("Неизвестный список")
-        scopes = (vega.scope("nextcloud"), vega.scope("smb"), vega.scope("podcast"))
+        scopes = (vega.scope("nextcloud"), vega.scope("podcast"))
+        if vega.config.enabled("smb"):
+            scopes += (vega.scope("smb"),)
         if vega.webdav.configured:
             scopes += (vega.scope("webdav"),)
         if vega.usb.configured:

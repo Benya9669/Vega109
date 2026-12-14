@@ -503,7 +503,7 @@ final class DeviceScreen {
     }
 
     private void chooseSource() {
-        choices("Режим источника", SOURCE_LABELS, selectedSource, index ->
+        choices("Режим источника", activity.moduleEnabled("bluetooth") ? SOURCE_LABELS : java.util.Arrays.copyOf(SOURCE_LABELS,2), selectedSource, index ->
                 activity.command("/api/source/mode", json("mode", SOURCE_MODES[index])));
     }
 

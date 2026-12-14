@@ -162,6 +162,7 @@ final class ConsolePanel {
         String[] icons={"queue","cloud","folder","folder","cloud"};
         String[] choices={"Текущая очередь","Nextcloud Music","SMB / NAS","USB-накопитель","WebDAV"};
         for(int i=0;i<choices.length;i++) {
+            if(i==2 && !a.moduleEnabled("smb")) continue;
             if(i==3 && !a.state().has("usb")) continue;
             if(i==4 && !object(a.state(),"webdav").optBoolean("configured")) continue;
             int choice=i;
@@ -273,6 +274,8 @@ final class ConsolePanel {
             b.setPadding(0,a.dp(9),0,a.dp(9));
             b.setCompoundDrawablePadding(a.dp(5));
             b.setMinimumWidth(0);
+            if(i==1 && !a.moduleEnabled("airplay") && !a.moduleEnabled("dlna") && !a.moduleEnabled("spotify"))
+                b.setVisibility(View.GONE);
             tabs[i]=b;
             rail.addView(b,new LinearLayout.LayoutParams(0,-2,1));
             shell.addView(pages[i]);
@@ -316,6 +319,7 @@ final class ConsolePanel {
         note("Выберите один вход. Очередь встанет на паузу. Приёмник доступен устройствам домашней сети до отключения.");
         for (String[] row:new String[][]{{"airplay","AirPlay","shairport-sync"},{"dlna","DLNA","gmediarender"},
                 {"spotify","Spotify Connect","librespot"}}) {
+            if (!a.moduleEnabled(row[0])) continue;
             boolean ok=available.optBoolean(row[0]);
             key(row[1]+(ok?"":" · нет "+row[2]),()->musicPost(json("action","start","kind",row[0]),true))
                 .setEnabled(ok);
@@ -356,6 +360,7 @@ final class ConsolePanel {
         String[] names={"Nextcloud","SMB","USB","Bluetooth","Интернет-радио","AirPlay","DLNA","Spotify Connect","Подкасты","WebDAV"};
         EditText[] fields=new EditText[levels.has("webdav")?sources.length:levels.has("podcast")?sources.length-1:sources.length-2];
         for(int i=0;i<fields.length;i++) {
+            if (!a.moduleEnabled(sources[i])) continue;
             fields[i]=field(names[i]+" · %",String.valueOf(levels.optInt(sources[i],100)));
             fields[i].setInputType(InputType.TYPE_CLASS_NUMBER);
         }
@@ -363,6 +368,7 @@ final class ConsolePanel {
             JSONObject values=new JSONObject();
             for(int i=0;i<fields.length;i++) {
                 try {
+                    if(fields[i]==null) continue;
                     int value=Integer.parseInt(fields[i].getText().toString());
                     if(value<0 || value>100) throw new NumberFormatException();
                     values.put(sources[i],value);
@@ -636,7 +642,7 @@ final class ConsolePanel {
             (format.isEmpty()?"":" › "+format));
         note(value(object(out,"active"),"description","Подключите USB-ЦАП"));
         signalCheck(null,null);
-        note(btStatus(bt));
+        if(a.moduleEnabled("bluetooth")) note(btStatus(bt));
         box.addView(RemoteChrome.small(a,a.button("Заставка",()->{
             dialog.dismiss();
             a.showAmbient();

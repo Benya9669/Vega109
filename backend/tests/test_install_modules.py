@@ -33,6 +33,12 @@ def test_minimal_install_does_not_use_previously_enabled_modules(monkeypatch, tm
         await app.start_services()
         try:
             assert app.ready
+            assert not app.snapshot()["modules"]["smb"]
+            with pytest.raises(ApiError, match="SMB"):
+                app.index_library("smb")
+            app.state.settings["source_levels"] = {"smb": 31}
+            await app.set_hifi({"action": "levels", "levels": {"radio": 75}})
+            assert app.state.settings["source_levels"]["smb"] == 31
             app.bluetooth.start.assert_not_awaited()
             app.smb.start.assert_not_awaited()
             with pytest.raises(ApiError, match="Bluetooth"):

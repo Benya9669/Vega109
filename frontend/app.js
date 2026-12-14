@@ -297,9 +297,24 @@ function setSse(ok) {
   }
 }
 
+function moduleEnabled(name, s=App.snapshot) {
+  if (name==="bt") name="bluetooth";
+  if (name==="spotify") return !!s?.music?.available?.spotify;
+  return s?.modules?.[name] !== false && s?.[name]?.enabled !== false;
+}
+
 function applySnapshot(snapshot) {
   if (!snapshot) return;
+  const changed=App.snapshot && JSON.stringify(App.snapshot.modules)!==JSON.stringify(snapshot.modules);
   App.snapshot = snapshot;
+  $('[data-lib-source="smb"]').hidden=!moduleEnabled("smb");
+  if (changed) {
+    for (const id of ["#library-chooser","#music-dialog"]) $(id)?.close();
+    App.lib.smb=fileState();
+    if (App.lib.source==="smb" && !moduleEnabled("smb")) setLibrarySource("nextcloud");
+    if (App.lib.source==="collection" && App.view==="library") loadCollection();
+    if (App.panel && !moduleEnabled(App.panel)) App.settingsDirty=false;
+  }
   const subscriptions=$("#music-dialog[open] [data-air-page=podcasts] .episodes");
   if (subscriptions && subscriptions.revision!==undefined &&
       subscriptions.revision!==snapshot.music?.podcasts && !$("#pod-url")?.value &&
@@ -501,7 +516,7 @@ function noticeFor(snapshot) {
     return {kind:"warn",title:"Эфир остановлен",text:snapshot.music.error};
   const has = (name) => notices.includes(name);
   if (has("no_dac")) {
-    return { kind: "alert", title: "Подключите USB-ЦАП", text: "Вега ждёт USB-аудиовыход. Bluetooth-соединение с телефоном сохранится." };
+    return { kind: "alert", title: "Подключите USB-ЦАП", text: moduleEnabled("bluetooth") ? "Вега ждёт USB-аудиовыход. Bluetooth-соединение с телефоном сохранится." : "Вега ждёт USB-аудиовыход." };
   }
   if (has("route_error")) {
     return { kind: "alert", title: "Не удалось выбрать выход", text: "Проверьте PipeWire в диагностике и попробуйте обновить список устройств." };
@@ -516,10 +531,10 @@ function noticeFor(snapshot) {
     return { kind: "warn", title: "Телефон подключён, но не передаёт звук", text: "Включите музыку на телефоне или вернитесь к Nextcloud." };
   }
   if (has("nextcloud_offline") && snapshot.source.active !== "bluetooth") {
-    return { kind: "warn", title: "Nextcloud недоступен", text: "Bluetooth продолжает работать. Очередь и позиция сохранены." };
+    return { kind: "warn", title: "Nextcloud недоступен", text: moduleEnabled("bluetooth") ? "Bluetooth продолжает работать. Очередь и позиция сохранены." : "Очередь и позиция сохранены." };
   }
   if (has("queue_empty") && snapshot.source.active === "nextcloud") {
-    return { kind: "", title: "Очередь пуста", text: "Выберите музыку в библиотеке или включите Bluetooth." };
+    return { kind: "", title: "Очередь пуста", text: moduleEnabled("bluetooth") ? "Выберите музыку в библиотеке или включите Bluetooth." : "Выберите музыку в библиотеке." };
   }
   if (has("paused") && snapshot.player.track && snapshot.source.active === "nextcloud") {
     return { kind: "", title: "Пауза", text: "Нажмите Play, чтобы продолжить с сохранённого места." };
@@ -528,7 +543,7 @@ function noticeFor(snapshot) {
     return { kind: "warn", title: "Закреплённый ЦАП не найден", text: "Звук направлен на резервное USB-устройство." };
   }
   if (has("starting")) {
-    return { kind: "", title: "Вега запускается", text: "Проверяем USB-аудио и Bluetooth. Web UI уже доступен." };
+    return { kind: "", title: "Вега запускается", text: moduleEnabled("bluetooth") ? "Проверяем USB-аудио и Bluetooth. Web UI уже доступен." : "Проверяем USB-аудио." };
   }
   return null;
 }
@@ -613,7 +628,7 @@ function renderNow() {
     : track
       ? (track.album ? "Сейчас играет" : "Nextcloud Music")
       : "Вега готова";
-  const emptyMessage = s.nextcloud.configured
+  const emptyMessage = !moduleEnabled("bluetooth") ? "Выберите трек в библиотеке или откройте «Эфир»." : s.nextcloud.configured
     ? "Выберите трек в библиотеке или подключите телефон по Bluetooth."
     : "Подключите Nextcloud Music в настройках или включите Bluetooth-приёмник.";
   const coverId = String((track && track.cover_art) || "");
@@ -666,7 +681,7 @@ function renderNow() {
           <div class="source-switch" role="group" aria-label="Режим источника">
             <button class="${mode === "auto" ? "active" : ""}" data-action="source-mode" data-mode="auto">Авто</button>
             <button class="${mode === "nextcloud" ? "active" : ""}" data-action="library-choose">Медиатека</button>
-            <button class="${mode === "bluetooth" ? "active" : ""}" data-action="source-mode" data-mode="bluetooth">Bluetooth</button>
+            <button ${moduleEnabled("bluetooth")?"":"hidden"} class="${mode === "bluetooth" ? "active" : ""}" data-action="source-mode" data-mode="bluetooth">Bluetooth</button>
             <button class="${external?"active":""}" data-action="music-open">Эфир</button>
           </div>
         </div>
@@ -716,7 +731,7 @@ function renderNow() {
         ${(track || bluetoothControl) ? `<div class="now-stats">
           <div class="now-stat"><small>Очередь</small><span>${s.queue_length} ${plural(s.queue_length, "трек", "трека", "треков")}</span></div>
           <div class="now-stat"><small>Режим</small><span>${mode === "auto" ? "Авто" : mode === "nextcloud" ? "Nextcloud" : "Bluetooth"}</span></div>
-          <div class="now-stat"><small>Bluetooth</small><span>${bt.connected ? (bt.streaming ? "передаёт" : "подключён") : "нет"}</span></div>
+          <div class="now-stat" ${moduleEnabled("bluetooth")?"":"hidden"}><small>Bluetooth</small><span>${bt.connected ? (bt.streaming ? "передаёт" : "подключён") : "нет"}</span></div>
         </div>` : ""}
         </div>
       </div>
@@ -1477,7 +1492,7 @@ function settingsSignature() {
       format: [fmt.requested_format, fmt.requested_rate, fmt.error] },
     bt: { connected: s.bluetooth.connected, streaming: s.bluetooth.streaming, devices: s.bluetooth.devices, pairing_until: s.bluetooth.pairing_until,
       codec:s.bluetooth.codec, policy:s.bluetooth.codec_policy, options:s.bluetooth.codec_options, avrcp:s.bluetooth.avrcp?.available },
-    nc: s.nextcloud,
+    nc: s.nextcloud, modules:s.modules,
     smb: s.smb,
     source: s.source,
     settings: s.volume, hours:s.index_hours, controller:s.controller_scope,
@@ -1587,7 +1602,7 @@ function chooseLibrary() {
   const d=$("#library-chooser");
   d.setAttribute("aria-label","Медиатека");
   d.innerHTML=`<div class="card-head"><h2>Медиатека</h2><button class="button small" data-action="library-close">Закрыть</button></div>
-    ${[["queue","queue","Текущая очередь","Переключить звук на медиатеку"],["nextcloud","cloud","Nextcloud Music","Открыть библиотеку"],["smb","folder","SMB / NAS","Открыть сетевую папку"],...(App.snapshot.webdav?.configured?[["webdav","cloud","WebDAV","Открыть облачную папку"]]:[]),...(App.snapshot.usb?[["usb","folder","USB-накопитель",App.snapshot.usb.mounted?"Подключён · только чтение":"Нет подключения"]]:[])].map(([id,glyph,label,hint])=>
+    ${[["queue","queue","Текущая очередь","Переключить звук на медиатеку"],["nextcloud","cloud","Nextcloud Music","Открыть библиотеку"],["smb","folder","SMB / NAS","Открыть сетевую папку"],...(App.snapshot.webdav?.configured?[["webdav","cloud","WebDAV","Открыть облачную папку"]]:[]),...(App.snapshot.usb?[["usb","folder","USB-накопитель",App.snapshot.usb.mounted?"Подключён · только чтение":"Нет подключения"]]:[])].filter(([id])=>moduleEnabled(id)).map(([id,glyph,label,hint])=>
     `<button class="setting-row" data-action="library-pick" data-id="${id}"><span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${hint}</small></span>${icon("chevron")}</button>`).join("")}`;
   d.showModal();
 }
@@ -1661,13 +1676,13 @@ function showMusic() {
   const m=App.snapshot.music;
   if (!m) return toast("Обновите сервер Vega до 0.6.0");
   const dialog=$("#music-dialog");
-  const inputs=[["airplay","AirPlay","shairport-sync"],["dlna","DLNA","gmediarender"],["spotify","Spotify Connect","librespot"]];
+  const inputs=[["airplay","AirPlay","shairport-sync"],["dlna","DLNA","gmediarender"],["spotify","Spotify Connect","librespot"]].filter(([id])=>moduleEnabled(id));
   dialog.innerHTML=`
     <div class="card-head"><h2>Эфир</h2><button class="button small" data-action="music-close">Закрыть</button></div>
     ${m.active?`<div class="station"><strong>${esc(m.label)}</strong><button class="button small" data-action="music" data-op="stop">Остановить</button></div>`:""}
     <p id="music-error" class="form-error">${esc(m.error||"")}</p>
     <div class="air-tabs" role="group" aria-label="Эфир">
-      ${[["radio","radio","Радио"],["inputs","inputs","Входы"],["timer","clock","Будильник"],...(m.podcasts!==undefined?[["podcasts","podcast","Подкасты"]]:[])].map(([id,glyph,label])=>`<button data-action="air-tab" data-air-tab="${id}">${icon(glyph)}${label}</button>`).join("")}
+      ${[["radio","radio","Радио"],...(inputs.length?[["inputs","inputs","Входы"]]:[]),["timer","clock","Будильник"],...(m.podcasts!==undefined?[["podcasts","podcast","Подкасты"]]:[])].map(([id,glyph,label])=>`<button data-action="air-tab" data-air-tab="${id}">${icon(glyph)}${label}</button>`).join("")}
     </div>
     ${m.podcasts!==undefined?'<div data-air-page="podcasts"><p class="pod-status form-note" role="status"></p><div class="episodes"></div></div>':""}
     <div data-air-page="radio">
@@ -1792,7 +1807,7 @@ function sourceLevelsCard(levels) {
   if("webdav" in levels) names.webdav="WebDAV";
   return `<details class="hi-peq source-levels"><summary>Уровни источников</summary>
     <p class="form-note">Процент от общей громкости. При громкости 40% и уровне 75% выход составит 30%. Ноль отключает звук источника.</p>
-    <div class="hi-fields">${Object.entries(names).map(([source,name])=>`<label class="field"><span>${name} · %</span>
+    <div class="hi-fields">${Object.entries(names).filter(([id])=>moduleEnabled(id)).map(([source,name])=>`<label class="field"><span>${name} · %</span>
       <input type="number" step="1" min="0" max="100" required data-level="${source}" value="${esc(levels[source]??100)}"></label>`).join("")}</div>
     <button class="button small" data-action="hifi" data-op="levels">Применить уровни</button>
     </details>`;
@@ -1931,7 +1946,7 @@ function settingsIndex(s) {
     access:"Пароль и выход",integrations:"Home Assistant и индексация",diagnostics:"Состояние и отчёт",
   };
   return `<nav id="settings-index" aria-label="Разделы настроек">${settingsGroups.map(([group,items])=>`
-    <div><h2 class="eyebrow">${group}</h2><div class="setting-list">${items.filter(([id])=>id!=="webdav"||s.webdav).map(([id,glyph,label])=>`
+    <div><h2 class="eyebrow">${group}</h2><div class="setting-list">${items.filter(([id])=>moduleEnabled(id)&&(id!=="webdav"||s.webdav)).map(([id,glyph,label])=>`
       <button class="setting-row" data-action="${id==="music"?"music-open":"settings-open"}" data-panel="${id}">
         <span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${esc(hints[id])}</small></span>${icon("chevron")}
       </button>`).join("")}</div></div>`).join("")}</nav>`;
@@ -1939,7 +1954,7 @@ function settingsIndex(s) {
 
 function openPanel(id, focus=true) {
   const cards=$$("#settings-content [data-settings-panel]");
-  const chosen=cards.find(card=>card.dataset.settingsPanel===id);
+  const chosen=moduleEnabled(id)&&cards.find(card=>card.dataset.settingsPanel===id);
   if(focus && chosen) App.directoryScroll=window.scrollY;
   App.panel=chosen?id:"";
   for(const card of cards) card.hidden=card!==chosen;
@@ -2853,7 +2868,7 @@ document.addEventListener("click", async (event) => {
           '<p>'+esc(currentDisplayTrack()?.title || "")+'</p><h3>Путь сигнала</h3>'+
           (s.signal_details?'<ol class="signal-steps">'+s.signal_details.map(line=>'<li>'+esc(line)+'</li>').join("")+'</ol>':'<p>'+signalPath(s)+'</p>')+
           '<p>'+esc(s.output.active?.description || "Подключите USB-ЦАП")+'</p>'+
-          signalButton(s.output)+'<p>'+esc(btStatus(s.bluetooth))+'</p>'+'<button class="button small" data-action="ambient">Заставка</button>'+
+          signalButton(s.output)+(moduleEnabled("bluetooth")?'<p>'+esc(btStatus(s.bluetooth))+'</p>':'')+'<button class="button small" data-action="ambient">Заставка</button>'+
           (lyricTrack(s)?'<button class="button small" data-action="lyrics">Текст песни</button>':'')+$(".now-hero .utility").outerHTML+
           ($(".star")?'<button class="button" data-action="favorite">Изменить избранное</button>':'');
         dialog.showModal(); break;
@@ -3323,7 +3338,7 @@ function renderCollection(host) {
   host.innerHTML='<div class="tabs">'+Object.entries(views).map(([v,name])=>
     '<button data-action="collection-view" data-filter="'+v+'" class="tab '+(collection.view===v?"active":"")+'">'+name+'</button>').join("")+
     '</div><form id="collection-search" class="form-row"><input class="select" aria-label="Поиск по коллекции" placeholder="Поиск по коллекции" value="'+esc(collection.q)+'"><button class="button">Найти</button></form>'+
-    '<div class="index-actions">'+["nextcloud","smb",...(App.snapshot.usb?.mounted?["usb"]:[]),...(App.snapshot.webdav?.configured?["webdav"]:[])].map(src=>'<button class="button small" data-action="index-library" data-source="'+src+'">Обновить индекс '+libraryLabel(src)+'</button>').join("")+
+    '<div class="index-actions">'+["nextcloud","smb",...(App.snapshot.usb?.mounted?["usb"]:[]),...(App.snapshot.webdav?.configured?["webdav"]:[])].filter(src=>moduleEnabled(src)).map(src=>'<button class="button small" data-action="index-library" data-source="'+src+'">Обновить индекс '+libraryLabel(src)+'</button>').join("")+
     '<span id="index-status">'+esc(App.snapshot.index_status||"")+'</span></div>'+
     (renderTrackList(collection.items)||'<div class="empty-state">Здесь пока нет треков. Включите музыку или обновите индекс библиотеки.</div>')+
     (collection.more?'<button class="button" data-action="collection-more">Ещё</button>':'');

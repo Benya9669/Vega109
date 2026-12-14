@@ -1,5 +1,5 @@
 # Sourced by install.sh before any system changes. Never source the saved list.
-module_ids=(bluetooth smb mdns airplay dlna oled panel mqtt)
+module_ids=(bluetooth smb mdns airplay dlna oled panel mqtt ldac)
 module_labels=(
   'Bluetooth    A2DP, AVRCP и обложки'
   'SMB          NAS только для чтения'
@@ -9,6 +9,7 @@ module_labels=(
   'OLED         SSD1306 по I²C'
   'Панель       GPIO, ИК и TFT'
   'MQTT         Home Assistant'
+  'LDAC         Декодер для Bluetooth'
 )
 module_notes=(
   'BlueZ и WirePlumber. Вход с телефона или ПК.'
@@ -19,6 +20,7 @@ module_notes=(
   'Шину и адрес задайте позже через vega-oled.'
   'Нужны настройка линий и ключ пульта.'
   'Нужны адрес брокера и ключ пульта.'
+  'ARM64 · PipeWire 1.6.9. Включает Bluetooth.'
 )
 default_modules=core,bluetooth,smb,mdns,oled
 module_file=/etc/vega/modules.conf
@@ -33,6 +35,7 @@ normalize_modules() {
     all) local IFS=,; modules="core,${module_ids[*]}"; return ;;
   esac
   [[ $1 =~ ^[a-z]+(,[a-z]+)*$ ]] || return 2
+  if [[ ,$1, == *,ldac,* ]]; then set -- "bluetooth,$1"; fi
   IFS=, read -ra requested <<< "$1"
   for item in "${requested[@]}"; do
     [[ $item == core || " ${module_ids[*]} " == *" $item "* ]] || return 2
@@ -81,6 +84,10 @@ plan_modules() {
     vega_units+=(vega-bt-agent.service)
     system_units+=(bluetooth.service)
   fi
+  if has_module ldac; then
+    packages+=(binutils)
+    commands+=(readelf)
+  fi
   if has_module smb; then
     packages+=(cifs-utils)
     commands+=(mount.cifs)
@@ -127,8 +134,8 @@ module_menu() {
     read -r rows cols < <(stty size) || return 1
     if (( rows == 0 && cols == 0 )); then rows=24; cols=80; fi
     printf '\033[H\033[2J'
-    if (( rows < 20 || cols < 54 )); then
-      printf 'Нужно 54×20. Увеличьте окно. Q — выход.\n'
+    if (( rows < 21 || cols < 54 )); then
+      printf 'Нужно 54×21. Увеличьте окно. Q — выход.\n'
     else
       printf '  %sВЕГА 109%s    /    %s    /    TCP %s\n' "$accent" "$normal" "$version" "$PORT"
       printf '  %sПлеер + Web UI + PipeWire + USB-ЦАП + EQ%s\n\n' "$dim" "$normal"
@@ -161,7 +168,7 @@ module_menu() {
         fi
       else
         printf '\n  %s%s%s\n\n' "$accent" "${module_notes[current]}" "$normal"
-        printf '  ↑ ↓  Выбор    Пробел / 1–8  Переключить\n'
+        printf '  ↑ ↓  Выбор    Пробел / 1–9  Переключить\n'
         printf '  0  Только плеер   D  Стандарт   R  Как было\n'
         printf '  Enter  Далее      Q / Esc  Отмена\n'
       fi
@@ -174,7 +181,7 @@ module_menu() {
       fi
     fi
     case $key in q|Q) exit 130 ;; esac
-    if (( rows < 20 || cols < 54 )); then continue; fi
+    if (( rows < 21 || cols < 54 )); then continue; fi
     if (( confirm )); then
       case $key in '') break ;; $'\033'|b|B) confirm=0 ;; esac
       continue
@@ -182,10 +189,16 @@ module_menu() {
     case $key in
       k|K) current=$(((current+count-1)%count)) ;;
       j|J) current=$(((current+1)%count)) ;;
-      ' '|[1-8])
+      ' '|[1-9])
         if [[ $key != ' ' ]]; then current=$((key-1)); fi
         id=${module_ids[current]}
-        if has_module "$id"; then modules=${modules/,$id/}; else modules+=",$id"; fi ;;
+        if has_module "$id"; then
+          modules=${modules/,$id/}
+          if [[ $id == bluetooth ]]; then modules=${modules/,ldac/}; fi
+        else
+          modules+=",$id"
+          normalize_modules "$modules"
+        fi ;;
       0) modules=core ;;
       d|D) modules=$default_modules ;;
       r|R) modules=$initial ;;

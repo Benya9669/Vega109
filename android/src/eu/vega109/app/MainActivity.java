@@ -164,6 +164,11 @@ public final class MainActivity extends Activity {
     }
     void toggleFullscreen() { fullscreen(!full); }
 
+    boolean moduleEnabled(String key) {
+        if ("spotify".equals(key)) return object(object(state(),"music"),"available").optBoolean(key);
+        return object(state(),"modules").optBoolean(key,true) && object(state(),key).optBoolean("enabled",true);
+    }
+
     JSONObject state() { return snapshot == null ? json() : snapshot; }
     void refreshRemote(Runnable done) {
         get("/api/state", s -> { update(s); if (done != null) done.run(); }, this::notifyError);

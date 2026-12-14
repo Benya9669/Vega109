@@ -28,6 +28,12 @@ installed_version() {
   printf '%s\n' "$core"
 }
 
+if [[ ${1:-} == --compatible ]]; then
+  [[ $(dpkg --print-architecture) == arm64 ]] && actual=$(installed_version) &&
+    [[ $actual == 1.6.9 && -r $vendor_spa/bluez5/libspa-codec-bluez5-sbc.so ]] || exit 1
+  exit 0
+fi
+
 if [[ ${1:-} == --wireplumber ]]; then
   if [[ -r $active/pipewire-version ]] &&
     actual=$(installed_version 2>/dev/null) && [[ $(< "$active/pipewire-version") == "$actual" ]]; then

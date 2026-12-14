@@ -153,6 +153,9 @@ def test_installer_module_selection(native_bash, tmp_path):
     assert "bluez-obexd" in selected.stdout and " acl" in selected.stdout and "cifs-utils" not in selected.stdout
     assert "core,bluetooth,smb,mdns,oled" in check("default").stdout
     assert "avahi-daemon" in check("airplay").stdout
+    ldac = check("ldac")
+    assert ldac.returncode == 0 and "core,bluetooth,ldac" in ldac.stdout
+    assert "binutils" in ldac.stdout and "bluez-obexd" in ldac.stdout
     for bad in ("", "smb,,mqtt", "bluetooth,", "typo", "core;exit", "all,smb"):
         assert check(bad).returncode == 2
 
@@ -243,6 +246,8 @@ def test_install_check_has_no_side_effects():
         checked = menu("01\x1b[B 6\n\n")
         assert checked.returncode == 0 and "Проверка выбора" in checked.stdout
         assert "core,bluetooth,smb,oled" in checked.stdout and "Изменений нет" in checked.stdout
+        assert "core,bluetooth,ldac" in menu("09\n\n").stdout
+        assert "binutils" not in menu("091\n\n").stdout
         cancelled = menu("0\nq")
         assert cancelled.returncode == 130 and "Пакеты APT" not in cancelled.stdout
         assert "\x1b[?25h" in cancelled.stdout
