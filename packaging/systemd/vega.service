@@ -19,6 +19,7 @@ Environment=VEGA_CACHE_DIR=/var/cache/vega
 Environment=VEGA_WEB_DIR=/usr/share/vega/www
 Environment=VEGA_PORT=8080
 EnvironmentFile=-/etc/vega/modules.conf
+EnvironmentFile=-/etc/vega/disabled.conf
 EnvironmentFile=-/etc/vega/oled.conf
 ExecStart=/usr/bin/python3 -m vega.upgrade launch
 Restart=on-failure

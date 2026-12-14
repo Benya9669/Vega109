@@ -25,7 +25,14 @@ if [ -r /etc/vega/modules.conf ]; then
   modules=$(sed -n 's/^VEGA_MODULES=\([a-z,]*\)$/\1/p' /etc/vega/modules.conf)
   printf 'Модули Vega — %s\n' "$modules"
 fi
+disabled=""
+if [ -r /etc/vega/disabled.conf ]; then
+  disabled=$(sed -n 's/^VEGA_DISABLED=\([a-z,]*\)$/\1/p' /etc/vega/disabled.conf)
+  printf 'Отключено в панели — %s\n' "${disabled:-нет}"
+  [ -S /run/vega-control.sock ] || echo "[!] Недоступно управление модулями. Проверьте vega-control.socket."
+fi
 enabled() {
+  case ",$disabled," in *,"$1",*) return 1 ;; esac
   case ",$modules," in ,,|*,"$1",*) return 0 ;; *) return 1 ;; esac
 }
 run_vega systemctl --user --no-pager --lines=0 status vega.service pipewire.service wireplumber.service 2>&1 || true

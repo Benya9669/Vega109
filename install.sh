@@ -134,7 +134,8 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 fi
 
-for file in backend/vega/__main__.py frontend/index.html frontend/sw.js packaging/systemd/vega.service \
+for file in packaging/control.py packaging/systemd/vega-control.socket packaging/systemd/vega-control@.service \
+            backend/vega/__main__.py frontend/index.html frontend/sw.js packaging/systemd/vega.service \
             packaging/systemd/vega-panel.service packaging/systemd/vega-mqtt.service \
             packaging/panel.py packaging/vega_local.py packaging/vega_tft.py packaging/vega_mqtt.py \
             packaging/systemd/vega-update.service packaging/app-abi scripts/vega-status scripts/vega-mdns; do
@@ -300,6 +301,12 @@ chmod -R a+rX /opt/vega /usr/share/vega
 
 detail "Устанавливаем службы systemd и утилиты диагностики"
 install -d -m 0755 /etc/vega
+install -m 0644 "$ROOT/packaging/control.py" /opt/vega/control.py
+install -m 0644 "$ROOT/packaging/systemd/vega-control.socket" "$ROOT/packaging/systemd/vega-control@.service" /etc/systemd/system/
+if [[ ! -e /etc/vega/disabled.conf ]]; then
+  printf 'VEGA_DISABLED=\n' > /etc/vega/disabled.conf
+  chmod 0644 /etc/vega/disabled.conf
+fi
 ldac_previous=0
 if grep -qsE ',ldac(,|$)' "$module_file"; then ldac_previous=1; fi
 if has_module ldac && ! bash "$ROOT/scripts/vega-ldac" --compatible; then
@@ -426,6 +433,7 @@ os.replace(tmp, path)
 PY
 fi
 
+python3 -IB /opt/vega/control.py reconcile
 log "Настраиваем доступ к звуку для пользователя vega"
 audio_generator=/etc/systemd/user-generators/vega-user-audio-generator
 if [[ ${VEGA_KEEP_USER_AUDIO:-0} != 1 ]]; then
@@ -448,6 +456,7 @@ fi
 if [[ $OFFLINE -eq 0 ]]; then
   log "Запускаем системные службы"
   step "Перечитывание конфигурации systemd" systemctl daemon-reload
+  step "Локальное управление модулями" systemctl enable --now vega-control.socket
   step "Проверка RTKit через системную шину D-Bus" runuser -u vega -- \
     busctl --system --timeout=8s get-property org.freedesktop.RealtimeKit1 \
     /org/freedesktop/RealtimeKit1 org.freedesktop.RealtimeKit1 MaxRealtimePriority ||
@@ -520,6 +529,7 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 else
   log "Включаем автозапуск Vega, PipeWire и выбранных модулей в образе"
+  systemctl --root=/ enable vega-control.socket
   # Offline image build: enable units without a running systemd, create the
   # linger marker and user-level wants symlinks for the first boot.
   if (( ${#vega_units[@]} )); then

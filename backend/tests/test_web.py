@@ -55,7 +55,7 @@ async def _run(tmp_path: Path):
         assert response.status == 401
         signal = "/api/diagnostics/signal"
         assert (await client.post(signal, headers={"X-Vega-Request":"1"}, json={})).status == 401
-        for endpoint in ("/api/meters", "/api/player/lyrics", "/api/collection", "/api/cover/bt-art-test"):
+        for endpoint in ("/api/modules", "/api/preferences", "/api/update", "/api/meters", "/api/player/lyrics", "/api/collection", "/api/cover/bt-art-test"):
             assert (await client.get(endpoint)).status == 401
 
         response = await client.post("/api/auth/setup", json={"password": "secret123"})
@@ -154,6 +154,27 @@ async def _run(tmp_path: Path):
             assert await response.read() == (ROOT / "frontend/fonts" / font).read_bytes()
         assert (await client.get("/fonts/unknown.ttf")).status == 404
         assert (await client.post("/api/update", headers=headers, json={})).status == 409
+        from unittest.mock import AsyncMock, patch
+        modules = await (await client.get("/api/modules")).json()
+        rows = {r["id"]:r for r in modules["items"]}
+        assert rows["nextcloud"]["installed"] and rows["tidal"]["pending"]
+        change = {"action":"modules","previous":modules["disabled"],"changes":{"radio":False}}
+        assert (await client.post("/api/modules", json=change)).status == 403
+        for changes in ({"radio":1}, {"tidal":True}, {"unknown":True}, {}):
+            assert (await client.post("/api/modules", headers=headers, json={**change,"changes":changes})).status == 409
+        with patch("vega.features.control", AsyncMock(return_value={"ok":True})) as control:
+            assert (await client.post("/api/modules", headers=headers, json=change)).status == 200
+            control.assert_awaited_once_with(change)
+        config.disabled = frozenset({"nextcloud","radio","usb","podcast"})
+        for endpoint in ("/api/library/albums","/api/podcasts","/api/usb/tracks"):
+            assert (await client.get(endpoint)).status == 409
+        assert (await client.post("/api/music", headers=headers, json={"action":"add"})).status == 409
+        config.disabled = frozenset()
+        copy = await (await client.get("/api/preferences")).json()
+        assert copy["schema"] == "vega-audio-1" and "api_key" not in json.dumps(copy)
+        assert not {"volume","muted","nextcloud","smb","webdav","queue","auth"} & copy["settings"].keys()
+        copy["settings"]["dac_rate"]=123
+        assert (await client.post("/api/preferences", headers=headers, json=copy)).status == 400
 
         preview_url = "/api/output/hifi/preview"
         draft = {"text":"Filter 1: ON PK Fc 200 Hz Gain +4 dB Q 1.4"}

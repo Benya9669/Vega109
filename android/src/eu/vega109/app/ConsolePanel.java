@@ -162,6 +162,9 @@ final class ConsolePanel {
         String[] icons={"queue","cloud","folder","folder","cloud"};
         String[] choices={"Текущая очередь","Nextcloud Music","SMB / NAS","USB-накопитель","WebDAV"};
         for(int i=0;i<choices.length;i++) {
+            if(i==1 && !a.moduleEnabled("nextcloud")) continue;
+            if(i==3 && !a.moduleEnabled("usb")) continue;
+            if(i==4 && !a.moduleEnabled("webdav")) continue;
             if(i==2 && !a.moduleEnabled("smb")) continue;
             if(i==3 && !a.state().has("usb")) continue;
             if(i==4 && !object(a.state(),"webdav").optBoolean("configured")) continue;
@@ -242,6 +245,102 @@ final class ConsolePanel {
         box=shell;
     }
 
+    void manage(String page) {
+        boolean updates="Обновления".equals(page);
+        a.get(updates?"/api/update":"/api/modules",data->{
+            begin(page);
+            if(updates) updates(data);
+            else if("Модули".equals(page)) modules(data);
+            else system(data);
+            show();
+        },a::notifyError);
+    }
+
+    private void confirm(String text,String path,JSONObject request) {
+        new AlertDialog.Builder(a).setMessage(text).setNegativeButton("Отмена",null)
+            .setPositiveButton("Применить",(d,n)->a.post(path,request,r->{
+                if(dialog!=null) dialog.dismiss();
+                Toast.makeText(a,path.equals("/api/update")?"Проверяйте статус в разделе «Обновления»":"Команда принята",Toast.LENGTH_LONG).show();
+            },a::notifyError)).show();
+    }
+
+    private void modules(JSONObject data) {
+        boolean managed=data.optBoolean("managed");
+        note(managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате.");
+        JSONArray list=data.optJSONArray("items");
+        if(list==null) return;
+        JSONObject changes=json();
+        String last="";
+        for(int i=0;i<list.length();i++) {
+            JSONObject item=list.optJSONObject(i);
+            if(item==null) continue;
+            String id=item.optString("id"), reason=item.optString("reason");
+            boolean enabled=item.optBoolean("enabled"), installed=item.optBoolean("installed");
+            String group=item.optString("group","Источники");
+            if(!last.equals(group)) { section(group); last=group; }
+            String status=item.optBoolean("pending")?"Недоступен":!installed?"Не установлен":enabled?"Включён":"Выключен";
+            LinearLayout row=a.row(), caption=a.column();
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0,a.dp(12),0,a.dp(12));
+            caption.addView(a.text(item.optString("title"),16,true));
+            String saved=status+(reason.isEmpty()?"":" · "+reason);
+            TextView detail=a.text(saved,14,false);
+            detail.setTextColor(MUTED);
+            caption.addView(detail);
+            row.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
+            Switch toggle=new Switch(a);
+            toggle.setContentDescription(item.optString("title"));
+            toggle.setChecked(enabled);
+            toggle.setEnabled(managed && installed && !item.optBoolean("locked"));
+            row.addView(toggle);
+            row.setOnClickListener(v->{ if(toggle.isEnabled()) toggle.toggle(); });
+            box.addView(row);
+            toggle.setOnCheckedChangeListener((v,on)->{
+                detail.setText(on==enabled?saved:on?"Включится после применения":"Выключится после применения");
+                if(on==enabled) changes.remove(id);
+                else try { changes.put(id,on); } catch(org.json.JSONException e) { a.notifyError("Проверьте модуль"); }
+            });
+        }
+        if(managed) key("Применить и перезапустить",()->{
+            if(changes.length()==0) { a.notifyError("Выберите изменения"); return; }
+            confirm("Сохранить выбор и перезапустить Vega?","/api/modules",
+                    json("action","modules","changes",changes,"previous",data.optJSONArray("disabled")));
+        });
+    }
+
+    private void updates(JSONObject data) {
+        note("Установлена Vega "+data.optString("current"));
+        JSONObject job=data.optJSONObject("job");
+        if(job!=null) {
+            String[] stages={"pending","download","verify","trial","installed","failed","rollback"};
+            String[] names={"В очереди","Загрузка","Проверка подписи","Проверка запуска","Установлено","Ошибка обновления","Возврат к предыдущей версии"};
+            for(int i=0;i<stages.length;i++) if(stages[i].equals(job.optString("stage"))) note(names[i]+" "+job.optString("target"));
+        }
+        if(!data.optBoolean("trusted")) note("Для установки нужен доверенный ключ на плате.");
+        CheckBox rc=option("Включая тестовые версии RC",false);
+        key("Проверить на GitHub",()->a.post("/api/update",json("action","check","testing",rc.isChecked()),r->{
+            String latest=r.optString("latest","");
+            if(latest.isEmpty() || !r.optBoolean("trusted"))
+                Toast.makeText(a,latest.isEmpty()?"Новых подписанных версий нет":"Доступна Vega "+latest,Toast.LENGTH_LONG).show();
+            else confirm("Установить Vega "+latest+" и перезапустить службу?","/api/update",json("action","install","version",latest));
+        },a::notifyError));
+        if(data.optBoolean("local")) key("Установить локальный пакет",()->confirm("Проверить подпись и обновить Vega?","/api/update",json()));
+        key("Обновить статус",()->{ if(dialog!=null) dialog.dismiss(); manage("Обновления"); });
+    }
+
+    private void system(JSONObject data) {
+        note("Копия настроек звука включает эквалайзер и профили ЦАП. Пароли, очередь и текущая громкость в неё не входят.");
+        key("Скачать настройки звука",()->a.get("/api/preferences",r->a.saveJson("vega-audio.json",r.toString()),a::notifyError));
+        if(!data.optBoolean("managed")) return;
+        key("Восстановить из JSON",a::chooseAudioSettings);
+        key("Перезапустить Vega",()->confirm("Перезапустить службу Vega?","/api/modules",json("action","restart")));
+        if(!data.optBoolean("power")) return;
+        EditText password=field("Пароль Vega","");
+        password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key("Перезагрузить плату",()->confirm("Перезагрузить плату?","/api/modules",json("action","reboot","password",password.getText().toString())));
+        key("Выключить плату",()->confirm("Выключить плату?","/api/modules",json("action","poweroff","password",password.getText().toString())));
+    }
+
     void music() {
         JSONObject m=object(a.state(),"music");
         if (!m.has("available")) { a.notifyError("Обновите сервер Vega до 0.6.0 или новее"); return; }
@@ -276,6 +375,7 @@ final class ConsolePanel {
             b.setMinimumWidth(0);
             if(i==1 && !a.moduleEnabled("airplay") && !a.moduleEnabled("dlna") && !a.moduleEnabled("spotify"))
                 b.setVisibility(View.GONE);
+            if(i==0 && !a.moduleEnabled("radio")) b.setVisibility(View.GONE);
             tabs[i]=b;
             rail.addView(b,new LinearLayout.LayoutParams(0,-2,1));
             shell.addView(pages[i]);
@@ -340,7 +440,9 @@ final class ConsolePanel {
         box.addView(apply,-2,-2);
         box=shell;
         String active=m.optString("active");
-        airTab(active.isEmpty()||active.equals("radio")?0:1,tabs,pages);
+        int initial=active.isEmpty()||active.equals("radio")?0:1;
+        if(tabs[initial].getVisibility()==View.GONE) initial=tabs[1].getVisibility()==View.VISIBLE?1:2;
+        airTab(initial,tabs,pages);
         show();
     }
 
@@ -585,13 +687,6 @@ final class ConsolePanel {
         box.addView(updates);
         updates.addView(RemoteChrome.small(a,a.button("Сохранить",()->send(endpoint,
                 json("hours",hours.get(interval.getSelectedItemPosition())),null))),-2,a.dp(34));
-        updates.addView(RemoteChrome.small(a,a.button("Установить подписанный пакет",()->new AlertDialog.Builder(a)
-            .setMessage("Проверьте резервную копию. Сервис перезапустится после проверки подписи.")
-            .setNegativeButton("Отмена",null).setPositiveButton("Установить",(d,n)->
-                a.post("/api/update",json(),reply->{
-                    if(dialog!=null) dialog.dismiss();
-                    Toast.makeText(a,"Идёт проверка пакета. Сверьте версию после перезапуска.",Toast.LENGTH_LONG).show();
-                },a::notifyError)).show())),-2,a.dp(34));
         note("Буфер mpv · до "+object(s,"player").optInt("cache_seconds",60)+" с");
         show();
     }

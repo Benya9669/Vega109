@@ -303,6 +303,10 @@ class StateStore:
             return
         await self.flush()
 
+    @property
+    def unsaved(self) -> bool:
+        return self._dirty or self._queue_dirty
+
     async def flush(self) -> None:
         if self._dirty:
             self._dirty = False

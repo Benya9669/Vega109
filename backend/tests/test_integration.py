@@ -29,6 +29,7 @@ def test_buffer_cap_and_volume():
 
 def test_idle_index():
     v = SimpleNamespace(state=SimpleNamespace(settings={"index_hours":6}),
+                        config=SimpleNamespace(enabled=lambda name: True),
                         player=SimpleNamespace(playing=False), _index_task=None,
                         inputs=SimpleNamespace(kind=""), _bt_streaming=False,
                         index_due={}, index_library=Mock(), smb=None, webdav=SimpleNamespace(configured=True),
@@ -44,6 +45,10 @@ def test_idle_index():
     v.index_due["nextcloud"] = 1000
     VegaApp._scheduled_index(v, 102)
     v.index_library.assert_called_with("webdav")
+    v.config.enabled = lambda name: name != "webdav"
+    v.index_library.reset_mock()
+    VegaApp._scheduled_index(v, 103)
+    v.index_library.assert_not_called()
 
 
 def test_trial_consumed_once(tmp_path):

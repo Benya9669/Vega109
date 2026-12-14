@@ -4,6 +4,7 @@ After=bluetooth.service
 Requires=bluetooth.service
 
 [Service]
+ExecCondition=/usr/bin/grep -Evq '(^|[=,])bluetooth(,|$)' /etc/vega/disabled.conf
 Type=simple
 ExecStart=/usr/bin/bt-agent -c NoInputNoOutput
 Restart=always

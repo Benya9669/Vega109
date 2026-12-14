@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from vega import hifi
 
 
-def run_lab(root: Path, channel: int, frequency: int, crossfeed: bool, shelf: str = "") -> float:
+def run_lab(root: Path, channel: int, frequency: int, crossfeed: bool, shelf: str = "", room: bool = False) -> float:
     env = dict(os.environ, HOME=str(root), PIPEWIRE_RUNTIME_DIR=str(root), XDG_RUNTIME_DIR=str(root),
                XDG_CONFIG_HOME=str(root), PIPEWIRE_REMOTE="pipewire-0", PIPEWIRE_CORE="pipewire-0")
     env.pop("PIPEWIRE_CONFIG_NAME", None)
@@ -59,7 +59,12 @@ def run_lab(root: Path, channel: int, frequency: int, crossfeed: bool, shelf: st
             cfg = hifi.options({"mode": "parametric", "bands": preview["bands"],
                                 "filter_types": preview["filter_types"]})
         config = root/"test.conf"
-        config.write_text(json.dumps(hifi.filter_config(cfg, "test_sink", 20)), encoding="utf8")
+        impulse = root/"room.wav"
+        if room:
+            with wave.open(str(impulse),"wb") as w:
+                w.setparams((2,2,48000,0,"NONE",""))
+                w.writeframes(struct.pack("<hh",16384,8192) + bytes(4*511))
+        config.write_text(json.dumps(hifi.filter_config(cfg, "test_sink", 20, str(impulse) if room else "")), encoding="utf8")
         launch("pipewire", "-c", str(config))
         with wave.open(str(root/"stim.wav"),"wb") as w:
             w.setparams((2,2,48000,0,"NONE",""))
@@ -118,6 +123,8 @@ def run_lab(root: Path, channel: int, frequency: int, crossfeed: bool, shelf: st
             expected = preview["curve"][50 if frequency == 200 else 100] - preview["headroom"]
             print(f"{shelf} {frequency} Hz expected={expected:.2f} measured={measured:.2f} dB")
             return abs(measured-expected)
+        if room:
+            return math.sqrt(energy[channel]/(48000*13000**2/2))
         if energy[channel] < 48000 * 4000**2:
             raise RuntimeError("Main channel lost or too quiet")
         return math.sqrt(energy[1-channel]/energy[channel])
@@ -134,6 +141,12 @@ def main() -> None:
         print(f"{'LR'[channel]} {frequency} Hz crossfeed={enabled} opposite/main={result:.4f}")
         if not low <= result <= high:
             sys.exit("Unexpected channel ratio")
+    for channel, expected in enumerate((0.5, 0.25)):
+        with tempfile.TemporaryDirectory(prefix="vega-room-") as directory:
+            result = run_lab(Path(directory), channel, 1000, False, room=True)
+        print(f"{'LR'[channel]} 1000 Hz room gain={result:.4f}")
+        if abs(result-expected) > .035:
+            sys.exit("Unexpected room correction gain")
     for kind, frequency in [("LSC", 200), ("HSC", 2000)]:
         with tempfile.TemporaryDirectory(prefix="vega-shelf-") as directory:
             if run_lab(Path(directory), 0, frequency, False, kind) > .2:

@@ -34,7 +34,9 @@ def has_decoder(path: Path, plugin: str) -> bool:
 
 def installed() -> list[str]:
     roots = list(Path("/usr/lib").glob("*/spa-0.2/bluez5"))
-    roots.extend([Path("/usr/lib/spa-0.2/bluez5"), Path("/opt/vega/ldac/active/spa-0.2/bluez5")])
+    roots.append(Path("/usr/lib/spa-0.2/bluez5"))
+    if not {"bluetooth", "ldac"}.intersection(os.environ.get("VEGA_DISABLED", "").split(",")):
+        roots.append(Path("/opt/vega/ldac/active/spa-0.2/bluez5"))
     result = []
     for codec in CODECS:
         plugin = {"aptx_hd": "aptx", "sbc_xq": "sbc"}.get(codec, codec)

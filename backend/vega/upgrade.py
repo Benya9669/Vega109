@@ -9,7 +9,8 @@ import sys
 import tarfile
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import __version__
 from .state import atomic_write
@@ -21,7 +22,9 @@ STATE = Path("/var/lib/vega")
 SLOTS = STATE / "releases" / __version__
 LIMIT = 64 * 1024**2
 WEB = {"index.html", "app.js", "styles.css", "manifest.webmanifest", "icon.svg",
-       "icon-192.png", "icon-512.png", "sw.js"}
+       "icon-192.png", "icon-512.png", "sw.js", "fonts/arimo-400.ttf",
+       "fonts/arimo-700.ttf", "fonts/gelasio-700.ttf", "fonts/arimo-OFL.txt",
+       "fonts/gelasio-OFL.txt"}
 
 
 def version(text: str) -> tuple[int, ...]:
@@ -29,6 +32,76 @@ def version(text: str) -> tuple[int, ...]:
     if not match:
         raise ValueError("Invalid version")
     return (*map(int, match.groups()[:3]), int(match[4]) if match[4] else 10**9)
+
+
+REPO = "Benya9669/Vega109"
+HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+
+
+class _ReleaseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        dest = urlsplit(newurl)
+        if dest.scheme != "https" or dest.netloc not in HOSTS:
+            raise ValueError("Unexpected release redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
+    req = Request(url, headers={"User-Agent": "Vega109/" + __version__})
+    end = time.monotonic() + 80
+    with build_opener(_ReleaseRedirect()).open(req, timeout=12) as res:
+        if not dest:
+            data = res.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("Oversized metadata")
+            return data
+        with dest.open("xb") as out:
+            while chunk := res.read(65536):
+                limit -= len(chunk)
+                if limit < 0 or time.monotonic() > end:
+                    raise ValueError("Update limit exceeded")
+                out.write(chunk)
+    return b""
+
+
+def select_release(rows: list, current: str, testing: bool) -> str:
+    best = current
+    for row in rows:
+        if not isinstance(row, dict) or row.get("draft"):
+            continue
+        tag = str(row.get("tag_name", ""))
+        if not re.fullmatch(r"v1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?", tag):
+            continue
+        if not testing and (row.get("prerelease") or "-rc" in tag):
+            continue
+        name = f"vega-{tag[1:]}.tar.gz"
+        assets = {x.get("name") for x in row.get("assets", []) if isinstance(x, dict)}
+        if {name, name + ".sig"} <= assets and version(tag[1:]) > version(best):
+            best = tag[1:]
+    return best if best != current else ""
+
+
+def releases(testing: bool) -> dict:
+    data = json.loads(_fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=50", 2*1024**2))
+    if not isinstance(data, list):
+        raise ValueError("Invalid release list")
+    return {"current": __version__, "latest": select_release(data, __version__, testing),
+            "trusted": KEY.is_file(), "local": provisioned(), "testing": testing}
+
+
+def progress(stage: str, target: str = "") -> None:
+    atomic_write(STATE / "update-status.json", json.dumps({"stage": stage, "target": target,
+                                                         "time": int(time.time())}))
+
+
+def status() -> dict:
+    result = {"current": __version__, "trusted": KEY.is_file(), "local": provisioned()}
+    try:
+        job = json.loads((STATE / "update-status.json").read_text())
+        result["job"] = {k: job[k] for k in ("stage", "target", "time")}
+    except (OSError, ValueError, KeyError, TypeError):
+        result["job"] = None
+    return result
 
 
 def provisioned() -> bool:
@@ -44,6 +117,7 @@ def check_signature(archive: Path, key: Path, signature: Path) -> None:
 
 def extract(archive: Path, directory: Path, current: str) -> str:
     seen = set()
+    target = ""
     remaining = LIMIT
     with tarfile.open(archive, "r|gz") as src:
         for i, member in enumerate(src):
@@ -128,8 +202,10 @@ def healthy(target: str) -> bool:
     return False
 
 
-def apply() -> None:
-    if not provisioned():
+def apply(requested: str = "") -> None:
+    if requested and (not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?", requested) or not KEY.is_file()):
+        raise ValueError("Invalid update request")
+    if not requested and not provisioned():
         raise ValueError("Missing update or public key")
     previous = slot(SLOTS / "current")
     current = (previous / "version").read_text() if previous else __version__
@@ -140,17 +216,31 @@ def apply() -> None:
     SLOTS.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(dir=SLOTS) as tmp:
         payload = Path(tmp)/"release"
-        if ARCHIVE.stat().st_size > LIMIT:
-            raise ValueError("Update too large")
-        shutil.copyfile(ARCHIVE, payload)
-        check_signature(payload, KEY, SIGNATURE)
+        signature = SIGNATURE
+        if requested:
+            if version(requested) <= version(current):
+                raise ValueError("Old release")
+            progress("download", requested)
+            base = f"https://github.com/{REPO}/releases/download/v{requested}/vega-{requested}.tar.gz"
+            signature = Path(tmp)/"release.sig"
+            _fetch(base + ".sig", 64, signature)
+            _fetch(base, LIMIT, payload)
+        else:
+            if ARCHIVE.stat().st_size > LIMIT:
+                raise ValueError("Update too large")
+            shutil.copyfile(ARCHIVE, payload)
+        progress("verify", requested)
+        check_signature(payload, KEY, signature)
         staging = Path(tmp)/"stage"
         target = extract(payload, staging, current)
+        if requested and target != requested:
+            raise ValueError("Wrong release")
         directory = Path(tempfile.mkdtemp(prefix="slot-", dir=SLOTS))
         staging.replace(directory / "app")
     backup = directory / "backup"
     backup.mkdir(mode=0o700)
     try:
+        progress("trial", target)
         service("stop")
         for path in STATE.iterdir():
             if path.is_file() and (path.name in ("state.json", "queue.json") or
@@ -166,13 +256,23 @@ def apply() -> None:
         if (SLOTS / "trial").exists():
             (SLOTS / "trial").replace(SLOTS / "failed")
         service("restart")
+        progress("rollback", target)
         raise
+    progress("installed", target)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["launch"]:
         launch()
     elif sys.argv[1:] == ["apply"]:
-        apply()
+        pending = STATE / "update-request"
+        requested = pending.read_text().strip() if pending.exists() else ""
+        pending.unlink(missing_ok=True)
+        try:
+            apply(requested)
+        except Exception as exc:
+            if (status().get("job") or {}).get("stage") != "rollback":
+                progress("failed", requested)
+            raise SystemExit("Vega update failed: " + type(exc).__name__) from None
     else:
         raise SystemExit("Use launch or apply")

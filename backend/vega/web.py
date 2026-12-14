@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import time
 from pathlib import Path
 from typing import Any
 
 from aiohttp import ClientError, web
 
-from . import __version__, integration, upgrade
+from . import __version__, features, integration, upgrade
 from .app import ApiError, VegaApp
 from . import hifi, podcasts
 from .smb import CONTENT_TYPES
@@ -172,7 +174,18 @@ def create_app(vega: VegaApp) -> web.Application:
         elif request.path.startswith("/api/") and request.path not in PUBLIC_API:
             if not vega.auth.validate(_session_cookie(request)):
                 return _error("Требуется вход", 401, code="auth")
+        for name, prefixes in module_routes.items():
+            if request.path.startswith(prefixes) and not vega.config.enabled(name):
+                return _error(f"{features.LABELS[name]} отключён в разделе «Модули»", 409)
         return await handler(request)
+
+    module_routes = {
+        "nextcloud": ("/api/library/","/api/settings/nextcloud","/internal/stream/"),
+        "smb": ("/api/smb/","/api/settings/smb"), "usb": ("/api/usb/",),
+        "webdav": ("/api/webdav/","/api/settings/webdav","/internal/webdav/"),
+        "bluetooth": ("/api/bluetooth",), "podcast": ("/api/podcasts","/internal/podcast/"),
+        "oled": ("/api/diagnostics/oled",),
+    }
 
     app.middlewares.append(security_headers)
     app.middlewares.append(auth_middleware)
@@ -286,12 +299,12 @@ def create_app(vega: VegaApp) -> web.Application:
         view = request.query.get("view", "all")
         if view not in ("favorites", "history", "top", "all"):
             return _error("Неизвестный список")
-        scopes = (vega.scope("nextcloud"), vega.scope("podcast"))
+        scopes = tuple(vega.scope(k) for k in ("nextcloud","podcast") if vega.config.enabled(k))
         if vega.config.enabled("smb"):
             scopes += (vega.scope("smb"),)
-        if vega.webdav.configured:
+        if vega.config.enabled("webdav") and vega.webdav.configured:
             scopes += (vega.scope("webdav"),)
-        if vega.usb.configured:
+        if vega.config.enabled("usb") and vega.usb.configured:
             scopes += (vega.scope("usb"),)
         result = await asyncio.to_thread(vega.collection.page, scopes, view,
                                          request.query.get("q", "")[:200],
@@ -857,17 +870,118 @@ def create_app(vega: VegaApp) -> web.Application:
             return _json({"version": __version__, "ready": vega.ready})
         return _json({"ok": True, "version": __version__})
 
+    def require_idle():
+        if vega.player.playing or vega.inputs.kind or vega._bt_streaming or vega._testing:
+            raise ApiError("Остановите воспроизведение перед изменением системы",409)
+        if vega._index_task and not vega._index_task.done():
+            raise ApiError("Дождитесь окончания индексации",409)
+
+    async def module_settings(request: web.Request) -> web.Response:
+        if request.method == "GET":
+            return _json(features.catalogue(vega))
+        data = await _body(request)
+        action = data.get("action")
+        if action not in ("modules","reboot","poweroff","restart"):
+            raise ApiError("Неизвестная команда")
+        require_idle()
+        if action in ("reboot","poweroff"):
+            ip = request.remote or "unknown"
+            if not vega.auth.login_allowed(ip):
+                raise ApiError("Подождите минуту",429)
+            if not vega.auth.check_password(str(data.get("password") or "")):
+                vega.auth.note_failure(ip)
+                raise ApiError("Подтвердите пароль Vega",403)
+            vega.auth.note_success(ip)
+        payload = {"action":action}
+        if action == "modules":
+            changes = data.get("changes")
+            if (not isinstance(changes,dict) or not changes or
+                    any(k not in features.LABELS or not vega.config.installed(k) or type(v) is not bool
+                        for k,v in changes.items())):
+                raise ApiError("Модуль недоступен. Проверьте состав установки",409)
+            payload.update(changes=changes,previous=data.get("previous",[]))
+        await vega.state.flush()
+        if vega.state.unsaved:
+            raise ApiError("Не удалось сохранить состояние и очередь. Проверьте накопитель.", 503)
+        try:
+            return _json(await features.control(payload))
+        except ValueError as exc:
+            raise ApiError(str(exc),409) from exc
+
+    async def preferences(request: web.Request) -> web.Response:
+        try:
+            if request.method == "GET":
+                return _json({"schema":"vega-audio-1","settings":features.preferences(vega,vega.state.settings)})
+            require_idle()
+            data = await _body(request)
+            if data.get("schema")!="vega-audio-1":
+                raise ValueError("Файл настроек Vega не распознан")
+            safe = features.preferences(vega,data.get("settings"))
+            if not features.SOCKET.is_socket():
+                raise ValueError("Нет службы управления. Выполните полную установку")
+            previous = features.preferences(vega,vega.state.settings)
+            upgrade.atomic_write(vega.state.dir/"sound-before-restore.json",
+                                 json.dumps({"schema":"vega-audio-1","settings":previous}))
+            vega.state.settings.update(safe)
+            vega.state.touch()
+            await vega.state.flush()
+            try:
+                if vega.state.unsaved:
+                    raise ValueError("Не удалось сохранить настройки. Проверьте накопитель.")
+                return _json(await features.control({"action":"restart"}))
+            except ValueError:
+                vega.state.settings.update(previous)
+                vega.state.touch()
+                await vega.state.flush()
+                raise
+        except (ValueError,TypeError) as exc:
+            raise ApiError(str(exc), 400) from exc
+
+    app.router.add_get("/api/modules", module_settings)
+    app.router.add_post("/api/modules", module_settings)
+    app.router.add_get("/api/preferences", preferences)
+    app.router.add_post("/api/preferences", preferences)
+    update_lock = asyncio.Lock()
     async def apply_upgrade(request: web.Request) -> web.Response:
-        if not upgrade.provisioned():
+        if request.method == "GET":
+            return _json(upgrade.status())
+        data = await _body(request)
+        action = data.get("action", "local")
+        if action == "check":
+            try:
+                return _json(await asyncio.to_thread(upgrade.releases, data.get("testing") is True))
+            except (OSError, ValueError, TypeError):
+                raise ApiError("Не удалось проверить выпуски на GitHub. Проверьте сеть и повторите позже.", 502)
+        if action not in ("install", "local"):
+            raise ApiError("Неизвестная команда обновления")
+        if update_lock.locked():
+            raise ApiError("Обновление уже запускается", 409)
+        target = ""
+        if action == "install":
+            target = data.get("version")
+            if not isinstance(target, str) or not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?",target):
+                raise ApiError("Неверная версия")
+            if upgrade.version(target) <= upgrade.version(__version__):
+                raise ApiError("Эта версия уже установлена или устарела", 409)
+            if not upgrade.KEY.is_file():
+                raise ApiError("Установите доверенный ключ /etc/vega-update.pub", 409)
+        elif not upgrade.provisioned():
             raise ApiError("На плате нет пакета, подписи или доверенного ключа", 409)
-        if vega.player.playing or vega.inputs.kind or vega._bt_streaming:
-            raise ApiError("Остановите воспроизведение перед обновлением", 409)
-        process = await asyncio.create_subprocess_exec(
-            "systemctl", "--user", "start", "--no-block", "vega-update.service")
-        if await process.wait():
-            raise ApiError("Не удалось запустить обновление", 503)
+        require_idle()
+        async with update_lock:
+            job = upgrade.status()["job"] or {}
+            if job.get("stage") in ("pending","download","verify","trial") and time.time()-job["time"] < 300:
+                raise ApiError("Обновление уже выполняется", 409)
+            upgrade.atomic_write(upgrade.STATE/"update-request", target)
+            upgrade.progress("pending", target)
+            process = await asyncio.create_subprocess_exec(
+                "systemctl", "--user", "start", "--no-block", "vega-update.service")
+            if await process.wait():
+                upgrade.progress("failed", target)
+                raise ApiError("Не удалось запустить обновление", 503)
         return _json({"started": True}, 202)
 
+    app.router.add_get("/api/update", apply_upgrade)
     app.router.add_post("/api/update", apply_upgrade)
 
     async def controller(request: web.Request) -> web.Response:

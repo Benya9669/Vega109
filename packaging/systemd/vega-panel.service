@@ -6,6 +6,7 @@ PartOf=vega.service
 After=vega.service
 
 [Service]
+ExecCondition=/usr/bin/grep -Evq '(^|[=,])panel(,|$)' /etc/vega/disabled.conf
 Type=simple
 Environment=VEGA_PORT=8080
 EnvironmentFile=/etc/vega/panel.conf

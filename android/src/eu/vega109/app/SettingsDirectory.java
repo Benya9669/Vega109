@@ -21,7 +21,7 @@ final class SettingsDirectory {
     private final Button back;
     private final List<View> panels = new ArrayList<>();
     private final TextView dac, hifi, eq, bt, cloud, smb, music, dav;
-    private final View davRow, btRow, smbRow, btPanel, smbPanel;
+    private final View cloudRow, cloudPanel, davPanel, davRow, btRow, smbRow, btPanel, smbPanel;
     private int lastScroll;
 
     SettingsDirectory(MainActivity activity, LinearLayout host, ScrollView scroll, LinearLayout output,
@@ -47,6 +47,9 @@ final class SettingsDirectory {
         btRow=inputs.getChildAt(inputs.getChildCount()-1);
         music = row(inputs,"radio","Эфир","Радио, подкасты, входы и будильник",null);
         cloud = row(inputs,"cloud","Nextcloud Music","Настроить подключение",nextcloud);
+        cloudRow=inputs.getChildAt(inputs.getChildCount()-1);
+        cloudPanel=nextcloud;
+        davPanel=webdav;
         smb = row(inputs,"folder","SMB / NAS","Сетевая папка",nas);
         smbPanel=nas;
         smbRow=inputs.getChildAt(inputs.getChildCount()-1);
@@ -54,6 +57,9 @@ final class SettingsDirectory {
         davRow = inputs.getChildAt(inputs.getChildCount()-1);
         row(group("Интерфейс"),"display","Экран плеера","Подсветка, затухание и ночной режим",display);
         LinearLayout system = group("Система");
+        row(system,"inputs","Модули","Выбор источников и служб",null);
+        row(system,"link","Обновления","Версия и выпуски GitHub",null);
+        row(system,"diagnostic","Система и копии","Настройки звука и перезапуск",null);
         row(system,"lock","Доступ","Пароль и выход",access);
         row(system,"link","Интеграции","Home Assistant и индексация",integrations);
         row(system,"diagnostic","Диагностика","Состояние и отчёт",diagnostics);
@@ -106,7 +112,11 @@ final class SettingsDirectory {
         arrow.setImageDrawable(RemoteChrome.drawable(a,"chevron",17,MUTED));
         row.addView(arrow,a.dp(17),a.dp(17));
         row.setOnClickListener(v->{
-            if(panel==null) { new ConsolePanel(a).music(); return; }
+            if(panel==null) {
+                ConsolePanel console=new ConsolePanel(a);
+                if("Эфир".equals(title)) console.music(); else console.manage(title);
+                return;
+            }
             lastScroll=scroll.getScrollY();
             index.setVisibility(View.GONE);
             back.setVisibility(View.VISIBLE);
@@ -127,6 +137,9 @@ final class SettingsDirectory {
     }
 
     void update(JSONObject s) {
+        cloudRow.setVisibility(a.moduleEnabled("nextcloud")?View.VISIBLE:View.GONE);
+        if((!a.moduleEnabled("nextcloud") && cloudPanel.getVisibility()==View.VISIBLE) ||
+           (!a.moduleEnabled("webdav") && davPanel.getVisibility()==View.VISIBLE)) goBack();
         btRow.setVisibility(a.moduleEnabled("bluetooth")?View.VISIBLE:View.GONE);
         smbRow.setVisibility(a.moduleEnabled("smb")?View.VISIBLE:View.GONE);
         if ((btRow.getVisibility()==View.GONE && btPanel.getVisibility()==View.VISIBLE) ||
@@ -144,7 +157,7 @@ final class SettingsDirectory {
         music.setText(station.isEmpty()?"Радио, подкасты, входы и будильник":station);
         cloud.setText(!nc.optBoolean("configured")?"Настроить подключение":
                 "online".equals(nc.optString("status"))?"Подключено":"Проверить подключение");
-        davRow.setVisibility(s.has("webdav")?View.VISIBLE:View.GONE);
+        davRow.setVisibility(a.moduleEnabled("webdav") && s.has("webdav")?View.VISIBLE:View.GONE);
         JSONObject remote=object(s,"webdav");
         String status=remote.optString("status");
         dav.setText(!remote.optBoolean("configured")?"Облачная папка":"online".equals(status)?"Подключено":

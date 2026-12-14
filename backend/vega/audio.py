@@ -208,6 +208,7 @@ class PipeWireAudio:
         self._last_notify = 0.0
         self.ready = False
         self._test_lock = asyncio.Lock()
+        self.room = ""
         self._peq: asyncio.subprocess.Process | None = None
         self.eq_module_id: Optional[int] = None
         self.eq_node_id: Optional[int] = None
@@ -473,7 +474,7 @@ class PipeWireAudio:
     async def _load_peq(self, dac: UsbDac, cfg: dict) -> bool:
         config = self.cache_dir / "vega-peq.conf"
         try:
-            config.write_text(json.dumps(hifi.filter_config(cfg, dac.node_name, self.volume_percent())), encoding="utf-8")
+            config.write_text(json.dumps(hifi.filter_config(cfg, dac.node_name, self.volume_percent(), self.room)), encoding="utf-8")
             self._peq = await asyncio.create_subprocess_exec(
                 "pipewire", "-c", str(config.resolve()), stdout=asyncio.subprocess.DEVNULL)
             # Detect client readiness via Pulse. Resolve the graph id only once.

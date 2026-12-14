@@ -35,6 +35,9 @@ if [[ ${1:-} == --compatible ]]; then
 fi
 
 if [[ ${1:-} == --wireplumber ]]; then
+  if grep -qsE '(^|[=,])(ldac|bluetooth)(,|$)' /etc/vega/disabled.conf; then
+    exec "$wireplumber"
+  fi
   if [[ -r $active/pipewire-version ]] &&
     actual=$(installed_version 2>/dev/null) && [[ $(< "$active/pipewire-version") == "$actual" ]]; then
     export SPA_PLUGIN_DIR="$active/spa-0.2:$vendor_spa"
@@ -61,7 +64,9 @@ usage() {
 }
 
 if [[ ${1:-} == status && $# -eq 1 ]]; then
-  if [[ ! -L $generator || ! -r $active/pipewire-version ]]; then
+  if grep -qsE '(^|[=,])(ldac|bluetooth)(,|$)' /etc/vega/disabled.conf; then
+    printf 'Vega LDAC: отключён в панели.\n'
+  elif [[ ! -L $generator || ! -r $active/pipewire-version ]]; then
     printf 'Vega LDAC: выключен.\n'
   elif actual=$(installed_version 2>/dev/null) && [[ $(< "$active/pipewire-version") == "$actual" ]]; then
     printf 'Vega LDAC: плагин настроен для PipeWire %s.\n' "$actual"

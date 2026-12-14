@@ -1,0 +1,17 @@
+[Unit]
+Description=Apply one local Vega settings request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /opt/vega/control.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=55
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ReadWritePaths=/etc/vega -/etc/avahi/services
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

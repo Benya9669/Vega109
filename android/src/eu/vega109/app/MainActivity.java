@@ -106,10 +106,44 @@ public final class MainActivity extends Activity {
         },failure);
     }
 
-    void saveDiagnostics(String report) {
+    void chooseAudioSettings() {
+        android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/json");
+        try { startActivityForResult(i,110); }
+        catch(android.content.ActivityNotFoundException ex) { notifyError("Не найден системный выбор файла"); }
+    }
+
+    private void readAudioSettings(android.net.Uri uri) {
+        writes.execute(()->{
+            try(java.io.InputStream stream=getContentResolver().openInputStream(uri)) {
+                if(stream==null) throw new IOException();
+                java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+                byte[] buffer=new byte[4096];
+                int n;
+                while((n=stream.read(buffer))!=-1) {
+                    if(bytes.size()+n>262144) throw new IOException();
+                    bytes.write(buffer,0,n);
+                }
+                JSONObject copy=new JSONObject(bytes.toString("UTF-8"));
+                if(!"vega-audio-1".equals(copy.optString("schema"))) throw new IOException();
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()) return;
+                    new android.app.AlertDialog.Builder(this).setMessage("Восстановить настройки звука и перезапустить Vega?")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Восстановить",(d,k)->
+                            post("/api/preferences",copy,r->Toast.makeText(this,"Vega перезапускается",Toast.LENGTH_LONG).show(),this::notifyError)).show();
+                });
+            } catch(IOException | SecurityException | org.json.JSONException ex) {
+                runOnUiThread(()->notifyError("Выберите копию настроек звука Vega до 256 КБ"));
+            }
+        });
+    }
+
+    void saveDiagnostics(String report) { saveJson("vega-diagnostics.json",report); }
+
+    void saveJson(String filename,String report) {
         android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/json")
-                .putExtra(android.content.Intent.EXTRA_TITLE,"vega-diagnostics.json");
+                .putExtra(android.content.Intent.EXTRA_TITLE,filename);
         pendingReport=report;
         try { startActivityForResult(i,109); }
         catch(android.content.ActivityNotFoundException e) {
@@ -120,6 +154,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==110 && result==RESULT_OK && data!=null && data.getData()!=null) readAudioSettings(data.getData());
         if(request!=109) return;
         String report=pendingReport;
         pendingReport=null;
@@ -130,9 +165,9 @@ public final class MainActivity extends Activity {
                 if(stream==null) throw new IOException();
                 stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } catch(IOException | SecurityException ex) {
-                runOnUiThread(()->notifyError("Не удалось записать отчёт")); return;
+                runOnUiThread(()->notifyError("Не удалось записать файл")); return;
             }
-            runOnUiThread(()->Toast.makeText(this,"Отчёт сохранён",Toast.LENGTH_SHORT).show());
+            runOnUiThread(()->Toast.makeText(this,"Файл сохранён",Toast.LENGTH_SHORT).show());
         });
     }
     private boolean full;

@@ -141,7 +141,7 @@ final class LibraryScreen {
     private String davRevision="";
     private Button davButton,davIndex,airButton;
     private String usbRevision="";
-    private Button usbButton, usbIndex, smbIndex;
+    private Button usbButton, usbIndex, smbIndex, cloudIndex;
     private boolean opened;
     private boolean libraryBusy;
     private Button nextcloudButton;
@@ -280,12 +280,19 @@ final class LibraryScreen {
             indexStatus.setText(state.optString("index_status",""));
             indexStatus.setVisibility(local && indexStatus.length()>0?View.VISIBLE:View.GONE);
             JSONObject remote=object(state,"webdav");
-            boolean configured=remote.optBoolean("configured");
+            boolean cloud=activity.moduleEnabled("nextcloud");
+            nextcloudButton.setVisibility(cloud?View.VISIBLE:View.GONE);
+            cloudIndex.setVisibility(cloud?View.VISIBLE:View.GONE);
+            boolean configured=activity.moduleEnabled("webdav") && remote.optBoolean("configured");
             if(configured!=hasDav) layoutSources(configured);
             boolean hasSmb=activity.moduleEnabled("smb");
             smbButton.setVisibility(hasSmb?View.VISIBLE:View.GONE);
             smbIndex.setVisibility(hasSmb?View.VISIBLE:View.GONE);
-            if(!hasSmb && files && !usb && !dav) openCatalog(Catalog.TRACKS);
+            if((!hasSmb && files && !usb && !dav) || (!cloud && !files && !local) ||
+               (usb && !activity.moduleEnabled("usb")) || (dav && !configured)) {
+                openCatalog(Catalog.HISTORY);
+                return;
+            }
             davIndex.setVisibility(configured?View.VISIBLE:View.GONE);
             if(!davRevision.equals(remote.optString("revision"))) {
                 davRevision=remote.optString("revision");
@@ -293,8 +300,8 @@ final class LibraryScreen {
                 else if(local && opened) showPage(new Page(page.catalog,page.argument,page.title));
             }
             JSONObject drive=object(state,"usb");
-            usbButton.setVisibility(state.has("usb")?View.VISIBLE:View.GONE);
-            usbIndex.setVisibility(drive.optBoolean("mounted")?View.VISIBLE:View.GONE);
+            usbButton.setVisibility(activity.moduleEnabled("usb") && state.has("usb")?View.VISIBLE:View.GONE);
+            usbIndex.setVisibility(activity.moduleEnabled("usb") && drive.optBoolean("mounted")?View.VISIBLE:View.GONE);
             String revision=drive.optString("revision");
             if(!usbRevision.equals(revision)) {
                 usbRevision=revision;
@@ -472,6 +479,7 @@ final class LibraryScreen {
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,WRAP,1);
             if(indexActions.getChildCount()>0) size.leftMargin=activity.dp(6);
             b.setPadding(activity.dp(5),0,activity.dp(5),0);
+            if("nextcloud".equals(source)) cloudIndex=b;
             if("smb".equals(source)) smbIndex=b;
             if("usb".equals(source)) usbIndex=b;
             if("webdav".equals(source)) davIndex=b;

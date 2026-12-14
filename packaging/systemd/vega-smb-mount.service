@@ -4,6 +4,7 @@ After=network-online.target remote-fs-pre.target
 Wants=network-online.target
 
 [Service]
+ExecCondition=/usr/bin/grep -Evq '(^|[=,])smb(,|$)' /etc/vega/disabled.conf
 Type=oneshot
 Environment=PYTHONPATH=/opt/vega/backend
 Environment=VEGA_STATE_DIR=/var/lib/vega

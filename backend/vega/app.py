@@ -5,6 +5,7 @@ import copy
 import logging
 import os
 import platform
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from . import __version__, hifi, probe, webdav
+from . import __version__, features, hifi, probe, webdav
 from .oled import Display
 from .radio_directory import Directory
 from .podcasts import Podcasts
@@ -60,9 +61,21 @@ class AppConfig:
     smb_status: str = "/run/vega-smb/status.json"
     modules: frozenset[str] | None = None
 
+    disabled: frozenset[str] = frozenset()
+    spotify: bool = False
+    room: str = ""
+
+    def installed(self, name: str) -> bool:
+        if name == "convolution":
+            return bool(self.room)
+        if name == "spotify":
+            return self.spotify
+        return name in features.CORE or self.modules is None or name in self.modules
+
     def enabled(self, name: str) -> bool:
-        # Legacy installations have no module selection.
-        return self.modules is None or name in self.modules
+        if name == "ldac" and not self.enabled("bluetooth"):
+            return False
+        return self.installed(name) and name not in self.disabled
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -80,6 +93,9 @@ class AppConfig:
             bt_name=os.environ.get("VEGA_BT_NAME", "VEGA-109 BT"),
             smb_mount=os.environ.get("VEGA_SMB_MOUNT", "/mnt/vega-smb"),
             smb_status=os.environ.get("VEGA_SMB_STATUS", "/run/vega-smb/status.json"),
+            disabled=frozenset(filter(None, os.environ.get("VEGA_DISABLED", "").split(","))),
+            spotify=bool(shutil.which("librespot")),
+            room=hifi.room_impulse(),
             modules=(frozenset(os.environ["VEGA_MODULES"].split(","))
                      if "VEGA_MODULES" in os.environ else None),
         )
@@ -96,7 +112,7 @@ class VegaApp:
         if not settings.get("bt_name"):
             settings["bt_name"] = config.bt_name
         self.inputs = Inputs(Path(config.cache_dir))
-        for receiver in ("airplay", "dlna"):
+        for receiver in ("airplay", "dlna", "spotify", "radio"):
             if not config.enabled(receiver):
                 self.inputs.available[receiver] = False
         self.radio_directory = Directory()
@@ -106,11 +122,13 @@ class VegaApp:
         self.alarm_status = self.scrobble_status = ""
         self.auth = AuthManager(self.state)
         self.audio = PipeWireAudio(self.state, config.cache_dir)
+        if config.enabled("convolution"):
+            self.audio.room = config.room
         self.codec_policy = CodecPolicy(self.state.dir, self.audio.runner)
         self.usb = UsbLibrary()
         self._dav_lock = asyncio.Lock()
         try:
-            dav = webdav.settings(settings["webdav"], {}) if settings.get("webdav") else {}
+            dav = webdav.settings(settings["webdav"], {}) if config.enabled("webdav") and settings.get("webdav") else {}
         except (webdav.DavError, AttributeError):
             log.warning("Invalid WebDAV configuration, library inactive")
             dav = {}
@@ -202,7 +220,8 @@ class VegaApp:
             self._broadcast_task = asyncio.create_task(self._broadcast_loop(), name="sse-broadcast")
             if self.config.enabled("smb"):
                 await self.smb.start(self.notify)
-            await self.usb.refresh()
+            if self.config.enabled("usb"):
+                await self.usb.refresh()
             await self.audio.start(self.on_audio_refresh)
             # mpv must follow the PipeWire default sink rather than a
             # snapshot node name: the chosen DAC can change later.
@@ -258,7 +277,7 @@ class VegaApp:
             await self.nextcloud.close()
             self.nextcloud = None
         self.nextcloud_error = None
-        if not url or not key:
+        if not self.config.enabled("nextcloud") or not url or not key:
             return
         try:
             client = NextcloudClient(
@@ -290,6 +309,8 @@ class VegaApp:
             self._last_nextcloud_status = self.nextcloud.status
 
     async def _stream_url(self, track: Track) -> str:
+        if track.source in features.LABELS and not self.config.enabled(track.source):
+            raise ApiError("Источник отключён в разделе «Модули»", 409)
         if track.source == "webdav":
             path = self.webdav.stream_path(track.id)
             return f"http://127.0.0.1:{self.config.port}{path}"
@@ -401,6 +422,8 @@ class VegaApp:
 
     async def check_usb(self) -> bool:
         """Return whether the same USB mount is still present."""
+        if not self.config.enabled("usb"):
+            return False
         previous = self.usb.volume.identity
         if await self.usb.refresh():
             if previous[1]:
@@ -836,8 +859,8 @@ class VegaApp:
     # ------------------------------------------------------------------ source arbitration
     def music_snapshot(self) -> dict:
         settings = self.state.settings
-        return {**self.inputs.snapshot(settings["stations"]), "directory": True, "alarm": settings["alarm"],
-                "podcasts": self.podcasts.revision,
+        return {**self.inputs.snapshot(settings["stations"]), "directory": self.config.enabled("radio"), "alarm": settings["alarm"],
+                **({"podcasts": self.podcasts.revision} if self.config.enabled("podcast") else {}),
                 "timezone": datetime.now().astimezone().tzname(), "scrobble": settings["scrobble"],
                 "scrobble_status": self.scrobble_status, "alarm_status": self.alarm_status}
 
@@ -846,6 +869,9 @@ class VegaApp:
         stations = settings["stations"]
         action = data.get("action")
         item = next((s for s in stations if s["id"] == data.get("id")), None)
+        if action not in ("stop","settings") and not self.config.enabled("radio") and (
+                action in ("find_station","save_station","add","remove") or data.get("kind") == "radio"):
+            raise ApiError("Интернет-радио отключено", 409)
         if action in ("find_station","save_station"):
             try:
                 if action == "find_station":
@@ -1613,7 +1639,7 @@ class VegaApp:
         snapshot = {
             "app": "vega",
             "modules": {name: self.config.enabled(name) for name in
-                        ("bluetooth", "smb", "airplay", "dlna", "mdns", "oled", "panel", "mqtt", "ldac")},
+                        features.LABELS},
             "version": __version__,
             "ready": self.ready,
             "setup": self.auth.configured,
@@ -1736,6 +1762,8 @@ class VegaApp:
         if self.player.playing or self.inputs.kind or self._bt_streaming:
             return
         for source, client in (("nextcloud", self.nextcloud), ("smb", self.smb), ("usb", self.usb), ("webdav", self.webdav)):
+            if not self.config.enabled(source):
+                continue
             if source == "usb" and not self.usb.snapshot()["mounted"]:
                 continue
             if client and client.configured and now >= self.index_due.setdefault(source, now + 60):
@@ -1743,8 +1771,8 @@ class VegaApp:
                 break
 
     def index_library(self, source: str) -> None:
-        if source == "smb" and not self.config.enabled("smb"):
-            raise ApiError("Модуль SMB отключён в установщике Vega", 409)
+        if source in features.LABELS and not self.config.enabled(source):
+            raise ApiError(f"Модуль {features.LABELS[source]} отключён", 409)
         if source not in ("nextcloud", "smb", "usb", "webdav"):
             raise ApiError("Нет индекса для этого источника")
         scope = self.scope(source)
@@ -2000,7 +2028,7 @@ class VegaApp:
         report = {
             "app": "vega",
             "modules": {name: self.config.enabled(name) for name in
-                        ("bluetooth", "smb", "airplay", "dlna", "mdns", "oled", "panel", "mqtt", "ldac")},
+                        features.LABELS},
             "version": __version__,
             "uptime": int(time.time() - self.started_at),
             "python": sys.version.split()[0],

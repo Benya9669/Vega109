@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
+import struct
+import wave
 import re
 
 LABELS = {"PK": "bq_peaking", "LS": "bq_lowshelf", "HS": "bq_highshelf"}
@@ -150,7 +153,27 @@ def loudness_params(cfg: dict, volume: int) -> list:
     return values
 
 
-def filter_config(cfg: dict, target: str, volume: int = 0) -> dict:
+def room_impulse(path: Path = Path("/etc/vega/room.wav")) -> str:
+    """Only short, root-provisioned stereo impulses with no possible peak gain."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return ""
+        stat = path.stat()
+        if stat.st_uid or stat.st_mode & 0o022 or stat.st_size > 65536:
+            return ""
+        with wave.open(str(path), "rb") as wav:
+            n = wav.getnframes()
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (2, 2, 48000) or not 1 <= n <= 4096:
+                return ""
+            samples = struct.unpack(f"<{2*n}h", wav.readframes(n))
+            if all(0 < sum(map(abs, samples[i::2])) <= 32768 for i in range(2)):
+                return str(path)
+    except (OSError, EOFError, wave.Error, struct.error):
+        return ""
+    return ""
+
+
+def filter_config(cfg: dict, target: str, volume: int = 0, room: str = "") -> dict:
     filters, attenuation = peq_controls(cfg, volume)
     nodes, links, inputs, outputs = [], [], [], []
     for side in ("L", "R"):
@@ -163,6 +186,12 @@ def filter_config(cfg: dict, target: str, volume: int = 0) -> dict:
             nodes.append({"type": "builtin", "label": label, "name": name,
                           "control": {"Freq": freq, "Q": q, "Gain": gain}})
             links.append({"output": prev + ":Out", "input": name + ":In"})
+            prev = name
+        if room and cfg["mode"] == "parametric":
+            name = side + "room"
+            nodes.append({"type":"builtin", "label":"convolver", "name":name,
+                          "config":{"filename":room, "channel":int(side == "R"), "blocksize":256}})
+            links.append({"output":prev + ":Out", "input":name + ":In"})
             prev = name
         outputs.append(prev + ":Out")
     if cfg.get("crossfeed") and cfg["mode"] == "parametric":

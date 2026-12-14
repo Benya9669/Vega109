@@ -249,10 +249,9 @@ async function startApp() {
   App.booted = true;
   try {
     const [snapshot, queue] = await Promise.all([api("/api/state"), api("/api/queue")]);
-    App.snapshot = snapshot;
     App.lastStateAt = performance.now();
     applyQueue(queue);
-    renderAll();
+    applySnapshot(snapshot);
     connectEvents();
     showView("now", true);
     loadLibraryTab("tracks", true).catch(() => {});
@@ -299,6 +298,7 @@ function setSse(ok) {
 
 function moduleEnabled(name, s=App.snapshot) {
   if (name==="bt") name="bluetooth";
+  if (name==="cloud") name="nextcloud";
   if (name==="spotify") return !!s?.music?.available?.spotify;
   return s?.modules?.[name] !== false && s?.[name]?.enabled !== false;
 }
@@ -307,11 +307,11 @@ function applySnapshot(snapshot) {
   if (!snapshot) return;
   const changed=App.snapshot && JSON.stringify(App.snapshot.modules)!==JSON.stringify(snapshot.modules);
   App.snapshot = snapshot;
-  $('[data-lib-source="smb"]').hidden=!moduleEnabled("smb");
+  for(const name of ["smb","nextcloud"]) $(`[data-lib-source="${name}"]`).hidden=!moduleEnabled(name);
+  if (!moduleEnabled(App.lib.source)) setLibrarySource("collection");
   if (changed) {
     for (const id of ["#library-chooser","#music-dialog"]) $(id)?.close();
     App.lib.smb=fileState();
-    if (App.lib.source==="smb" && !moduleEnabled("smb")) setLibrarySource("nextcloud");
     if (App.lib.source==="collection" && App.view==="library") loadCollection();
     if (App.panel && !moduleEnabled(App.panel)) App.settingsDirty=false;
   }
@@ -324,9 +324,9 @@ function applySnapshot(snapshot) {
   const indexStatus=$("#index-status");
   if (indexStatus) indexStatus.textContent=snapshot.index_status||"";
   App.lastStateAt = performance.now();
-  $('[data-lib-source="usb"]').hidden = !snapshot.usb;
+  $('[data-lib-source="usb"]').hidden = !moduleEnabled("usb") || !snapshot.usb;
   const dav=snapshot.webdav;
-  $('[data-lib-source="webdav"]').hidden=!dav?.configured;
+  $('[data-lib-source="webdav"]').hidden=!moduleEnabled("webdav") || !dav?.configured;
   $("#library-sources").classList.toggle("with-dav",!!dav?.configured);
   if (App.davRevision!==dav?.revision) {
     App.davRevision=dav?.revision;
@@ -827,6 +827,7 @@ function tickPairing() {
 async function loadLibraryTab(tab, reset = false) {
   const lib = App.lib;
   if (!App.snapshot) return;
+  if (!moduleEnabled("nextcloud")) return;
   if (!App.snapshot.nextcloud.configured) {
     lib.loaded[tab] = true;
     renderLibrary();
@@ -891,6 +892,7 @@ function showLibraryRoot(tab) {
 }
 
 function setLibrarySource(source) {
+  if (!moduleEnabled(source)) source="collection";
   if (!["nextcloud", "smb", "usb", "webdav", "collection"].includes(source)) return;
   App.lib.source = source;
   $$(".library-source").forEach((button) => {
@@ -1682,7 +1684,7 @@ function showMusic() {
     ${m.active?`<div class="station"><strong>${esc(m.label)}</strong><button class="button small" data-action="music" data-op="stop">Остановить</button></div>`:""}
     <p id="music-error" class="form-error">${esc(m.error||"")}</p>
     <div class="air-tabs" role="group" aria-label="Эфир">
-      ${[["radio","radio","Радио"],...(inputs.length?[["inputs","inputs","Входы"]]:[]),["timer","clock","Будильник"],...(m.podcasts!==undefined?[["podcasts","podcast","Подкасты"]]:[])].map(([id,glyph,label])=>`<button data-action="air-tab" data-air-tab="${id}">${icon(glyph)}${label}</button>`).join("")}
+      ${[...(moduleEnabled("radio")?[["radio","radio","Радио"]]:[]),...(inputs.length?[["inputs","inputs","Входы"]]:[]),["timer","clock","Будильник"],...(m.podcasts!==undefined?[["podcasts","podcast","Подкасты"]]:[])].map(([id,glyph,label])=>`<button data-action="air-tab" data-air-tab="${id}">${icon(glyph)}${label}</button>`).join("")}
     </div>
     ${m.podcasts!==undefined?'<div data-air-page="podcasts"><p class="pod-status form-note" role="status"></p><div class="episodes"></div></div>':""}
     <div data-air-page="radio">
@@ -1717,7 +1719,7 @@ function showMusic() {
     <label class="inline-check"><input id="scrobble" type="checkbox" ${m.scrobble?"checked":""}>Отправлять прослушивания в Nextcloud</label>
     <p class="form-note">${esc([m.alarm_status,m.scrobble_status].filter(Boolean).join(" · "))}</p>
     <button class="button primary" data-action="music" data-op="settings">Применить</button></div>`;
-  selectAirTab(m.active && m.active!=="radio" ? "inputs" : "radio");
+  selectAirTab(m.active && m.active!=="radio" ? "inputs" : $("#music-dialog [data-air-tab]").dataset.airTab);
   if (!dialog.open) dialog.showModal();
 }
 
@@ -1924,11 +1926,109 @@ function dacModeText(out) {
     .filter(Boolean).join(" · ") || "Текущий режим ЦАПа недоступен";
 }
 
+async function manage(panel) {
+  const d=$("#manage-dialog"), updates=panel==="updates";
+  const data=await api(updates?"/api/update":"/api/modules");
+  const title={modules:"Модули",updates:"Обновления",system:"Система и копии"}[panel];
+  const key=(op,label,disabled=false)=>`<button class="button" data-manage="${op}" ${disabled?"disabled":""}>${esc(label)}</button>`;
+  let body="",latest="";
+  if (updates) {
+    const stages={pending:"В очереди",download:"Загрузка",verify:"Проверка подписи",trial:"Проверка запуска",installed:"Установлено",failed:"Ошибка обновления",rollback:"Возврат к предыдущей версии"};
+    body=`<p>Установлена Vega ${esc(data.current)}</p>
+      ${data.job?`<p>${esc(stages[data.job.stage]||"Статус неизвестен")} ${esc(data.job.target)}</p>`:""}
+      ${data.trusted?"":"<p>Для установки нужен доверенный ключ на плате.</p>"}
+      <label class="inline-check"><input type="checkbox" id="include-rc"> Включая тестовые версии RC</label>
+      ${key("check","Проверить на GitHub")}<div id="release-result"></div>
+      ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}`;
+  } else if (panel==="modules") {
+    body=`<p>${data.managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате."}</p>`;
+    for (const group of new Set(data.items.map(x=>x.group))) {
+      const rows=data.items.filter(x=>x.group===group);
+      body+=`<h3 class="eyebrow">${esc(group)}</h3>`+rows.map(x=>{
+        const state=x.pending?"Недоступен":!x.installed?"Не установлен":x.enabled?"Включён":"Выключен";
+        return `<label class="module-line"><span>${esc(x.title)}<small>${esc([state,x.reason].filter(Boolean).join(" · "))}</small></span>
+          <input type="checkbox" role="switch" data-module="${esc(x.id)}" ${x.enabled?"checked":""}
+          ${!data.managed||!x.installed||x.locked?"disabled":""}></label>`;
+      }).join("");
+    }
+    body+='<div class="manage-apply">'+key("save","Применить и перезапустить",true)+'</div>';
+  } else {
+    body=`<p>Копия настроек звука включает эквалайзер и профили ЦАП. Пароли, очередь и текущая громкость в неё не входят.</p>
+      ${key("export","Скачать настройки звука")}
+      ${data.managed?`<label class="field">Восстановить из JSON<input type="file" id="sound-file" accept=".json,application/json"></label>
+      ${key("import","Восстановить и перезапустить")}${key("restart","Перезапустить Vega")}`:""}
+      ${data.managed&&data.power?`<label class="field">Пароль Vega<input id="power-password" type="password" autocomplete="current-password"></label>
+      ${key("reboot","Перезагрузить плату")}${key("poweroff","Выключить плату")}`:""}`;
+  }
+  d.innerHTML=`<div class="card-head"><h2>${title}</h2>${key("close","Закрыть")}</div>${body}<p role="status" aria-live="polite"></p>`;
+  const message=d.querySelector("[role=status]");
+  const changes=()=>Object.fromEntries([...d.querySelectorAll("[data-module]:enabled")].filter(el=>el.checked!==el.defaultChecked).map(el=>[el.dataset.module,el.checked]));
+  d.onchange=event=>{
+    if(panel==="modules") {
+      const field=event.target;
+      const status=field.closest("label").querySelector("small");
+      status.dataset.saved ??= status.textContent;
+      status.textContent=field.checked===field.defaultChecked?status.dataset.saved:
+        field.checked?"Включится после применения":"Выключится после применения";
+      d.querySelector("[data-manage=save]").disabled=!Object.keys(changes()).length;
+    }
+    if(updates) $("#release-result").replaceChildren();
+  };
+  d.onclick=async event=>{
+    const button=event.target.closest("[data-manage]");
+    if(!button || button.disabled) return;
+    const op=button.dataset.manage;
+    if(op==="close") return d.close();
+    button.disabled=true;
+    message.textContent="";
+    try {
+      if(op==="refresh") return await manage(panel);
+      if(op==="check") {
+        const result=$("#release-result");
+        const testing=$("#include-rc").checked;
+        result.textContent="Проверяем выпуски…";
+        const release=await api("/api/update",{method:"POST",body:{action:"check",testing}});
+        if(testing!==$("#include-rc").checked) return;
+        latest=release.latest;
+        result.innerHTML=latest?key("install","Установить "+latest,!release.trusted):"Новых подписанных версий нет";
+        return;
+      }
+      if(op==="export") {
+        const settings=await api("/api/preferences");
+        const a=document.createElement("a");
+        a.href=URL.createObjectURL(new Blob([JSON.stringify(settings,null,2)],{type:"application/json"}));
+        a.download="vega-audio.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        return;
+      }
+      let path="/api/modules", request={action:op};
+      const power=op==="poweroff"||op==="reboot";
+      if(power) request.password=$("#power-password").value;
+      if(op==="save") request={action:"modules",previous:data.disabled,changes:changes()};
+      if(op==="import") {
+        const file=$("#sound-file").files[0];
+        if(!file||file.size>262144) throw new Error("Выберите JSON до 256 КБ");
+        path="/api/preferences"; request=JSON.parse(await file.text());
+      }
+      if(updates) { path="/api/update"; request=op==="local"?{}:{action:"install",version:latest}; }
+      if(!window.confirm(button.textContent+"?"+(power?"":" Служба Vega перезапустится."))) return;
+      await api(path,{method:"POST",body:request});
+      d.close();
+      toast(updates?"Проверяйте статус в разделе «Обновления».":power?"Команда отправлена":"Настройки приняты. Vega перезапускается.");
+    } catch(e) {
+      if(op==="check") $("#release-result").replaceChildren();
+      message.textContent=e.message; message.scrollIntoView({block:"nearest"});
+    } finally { button.disabled=false; }
+  };
+  d.onclose=()=>d.replaceChildren();
+  if(!d.open) d.showModal();
+  d.scrollTop=0;
+}
+
 const settingsGroups = [
   ["Звук", [["dac","usb","USB-ЦАП"],["hifi","hifi","Hi-Fi"],["eq","eq","Эквалайзер"]]],
   ["Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
   ["Интерфейс", [["display","display","Экран плеера"]]],
-  ["Система", [["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
+  ["Система", [["modules","inputs","Модули"],["updates","link","Обновления"],["system","diagnostic","Система и копии"],["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
 ];
 
 function settingsIndex(s) {
@@ -1943,11 +2043,12 @@ function settingsIndex(s) {
     webdav:!s.webdav?.configured?"Облачная папка":s.webdav.status==="online"?"Подключено":s.webdav.status==="error"?"Проверить подключение":"Папка сохранена",
     smb:s.smb?.mounted?"Подключено":"Сетевая папка",
     display:"Подсветка, затухание и ночной режим",
+    modules:"Выбор источников и служб",updates:"Версия и выпуски GitHub",system:"Настройки звука и перезапуск",
     access:"Пароль и выход",integrations:"Home Assistant и индексация",diagnostics:"Состояние и отчёт",
   };
   return `<nav id="settings-index" aria-label="Разделы настроек">${settingsGroups.map(([group,items])=>`
     <div><h2 class="eyebrow">${group}</h2><div class="setting-list">${items.filter(([id])=>moduleEnabled(id)&&(id!=="webdav"||s.webdav)).map(([id,glyph,label])=>`
-      <button class="setting-row" data-action="${id==="music"?"music-open":"settings-open"}" data-panel="${id}">
+      <button class="setting-row" data-action="${id==="music"?"music-open":["modules","system","updates"].includes(id)?"manage":"settings-open"}" data-panel="${id}">
         <span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${esc(hints[id])}</small></span>${icon("chevron")}
       </button>`).join("")}</div></div>`).join("")}</nav>`;
 }
@@ -2260,7 +2361,6 @@ function renderSettings() {
         <select id="index-hours">${[0,1,6,12,24].map(h=>`<option value="${h}" ${h===s.index_hours?"selected":""}>${h?h+" ч":"Вручную"}</option>`).join("")}</select>
       </label>
       <button class="button small" data-action="schedule-index">Сохранить</button>
-      <button class="button small" data-action="update-server">Установить подписанный пакет</button>
       <p class="form-note">Буфер mpv · до ${Number(s.player.cache_seconds||60)} с</p>
     </section>
     <section data-settings-panel="display" class="card wide">
@@ -2679,6 +2779,7 @@ document.addEventListener("click", async (event) => {
       case "toggle-mute":
         await toggleMute();
         break;
+      case "manage": await manage(button.dataset.panel); break;
       case "settings-open": openPanel(button.dataset.panel); break;
       case "settings-back": openPanel(""); break;
       case "library-choose": chooseLibrary(); break;
@@ -2986,12 +3087,6 @@ document.addEventListener("click", async (event) => {
       case "schedule-index":
         await api("/api/settings/integrations",{method:"POST",body:{hours:Number($("#index-hours").value)}});
         toast("Расписание сохранено");
-        break;
-      case "update-server":
-        if (await confirmModal("Обновить Vega?", "Проверьте резервную копию. Сервис перезапустится после проверки подписи.", "Установить")) {
-          await api("/api/update",{method:"POST",body:{}});
-          toast("Запущена проверка. После перезапуска сверьте версию.");
-        }
         break;
       case "signal-check":
         await checkSignal(button);

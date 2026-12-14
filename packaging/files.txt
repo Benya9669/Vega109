@@ -98,6 +98,7 @@ backend/tests/test_bt_media.py
 backend/tests/test_devices.py
 backend/tests/test_hifi.py
 backend/tests/test_install_modules.py
+backend/tests/test_management.py
 backend/tests/test_integration.py
 backend/tests/test_panel.py
 backend/tests/test_mdns.py
@@ -122,6 +123,7 @@ backend/vega/__main__.py
 backend/vega/app.py
 backend/vega/audio.py
 backend/vega/fade.py
+backend/vega/features.py
 backend/vega/auth.py
 backend/vega/bluetooth.py
 backend/vega/bt_art.py
@@ -179,10 +181,13 @@ packaging/home-assistant.yaml
 packaging/install-modules.sh
 packaging/ldac/README.md
 packaging/ldac/build.sh
+packaging/control.py
 packaging/panel.py
 packaging/vega_local.py
 packaging/vega_tft.py
 packaging/vega_mqtt.py
+packaging/systemd/vega-control.socket
+packaging/systemd/vega-control@.service
 packaging/systemd/vega-panel.service
 packaging/systemd/vega-mqtt.service
 packaging/systemd/vega-bt-agent.service

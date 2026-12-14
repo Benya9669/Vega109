@@ -24,6 +24,9 @@ if id vega >/dev/null 2>&1; then
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_VEGA/bus" \
     systemctl --user disable --now vega-panel.service vega-mqtt.service vega.service 2>/dev/null || true
 fi
+systemctl disable --now vega-control.socket 2>/dev/null || true
+rm -f /etc/systemd/system/vega-control.socket /etc/systemd/system/vega-control@.service
+rm -f /etc/avahi/services/vega.service.paused /etc/avahi/services/vega.service.disabled
 systemctl disable --now vega-bt-agent.service 2>/dev/null || true
 systemctl disable --now vega-smb-mount.path vega-smb-mount.service 2>/dev/null || true
 umount /mnt/vega-smb 2>/dev/null || true
@@ -56,7 +59,7 @@ rm -rf /opt/vega /usr/share/vega
 systemctl daemon-reload 2>/dev/null || true
 
 if [[ $PURGE -eq 1 ]]; then
-  rm -f /etc/vega/modules.conf
+  rm -f /etc/vega/modules.conf /etc/vega/disabled.conf
   rm -rf /var/lib/vega /var/cache/vega
   rm -f /var/lib/systemd/linger/vega
   if id vega >/dev/null 2>&1; then
