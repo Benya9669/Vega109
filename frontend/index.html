@@ -104,7 +104,7 @@
       <div class="sidebar-status">
         <div class="source-line"><span class="status-dot" id="sse-dot"></span><span id="sidebar-source">Источник: —</span></div>
         <div class="sidebar-dac" id="sidebar-dac">USB-ЦАП не подключён</div>
-        <div class="sidebar-version" id="sidebar-version">Вега 1.1.0</div>
+        <div class="sidebar-version" id="sidebar-version">Вега 1.1.1</div>
       </div>
     </aside>
 
@@ -206,7 +206,20 @@
     <dialog id="library-chooser" aria-label="Медиатека"></dialog>
     <dialog id="manage-dialog" aria-label="Управление Vega"></dialog>
     <dialog id="music-dialog" aria-label="Музыкальный центр"></dialog>
-  <dialog id="player-details"></dialog>
+  <dialog id="player-details" aria-labelledby="player-heading">
+    <div class="detail-bar">
+      <h2 id="player-heading">Плеер</h2>
+      <button class="button small" aria-label="Закрыть" data-action="close-info" autofocus><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="detail-body">
+      <div class="detail-song"></div>
+      <div class="detail-shortcuts"></div>
+      <h3>Путь сигнала</h3>
+      <div class="detail-flow"></div>
+      <div class="detail-test"></div>
+      <div class="detail-tools"></div>
+    </div>
+  </dialog>
   <dialog id="lyrics" aria-labelledby="lyrics-title">
     <button class="button small" data-action="close-lyrics">Закрыть</button>
     <h2 id="lyrics-title">Текст песни</h2>

@@ -22,7 +22,7 @@ jobs:
           java-version: '17'
       - name: Verify server, installer and remote
         run: |
-          python -m pip install pytest aiohttp mutagen pillow requests typing-extensions
+          python -m pip install pytest aiohttp mutagen pillow cryptography requests typing-extensions
           python -m compileall -q backend packaging scripts
           python -m pytest
           node --check frontend/app.js

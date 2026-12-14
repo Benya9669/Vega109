@@ -70,7 +70,7 @@ read_modules() {
 }
 
 plan_modules() {
-  packages=(python3 python3-requests python3-socks python3-typing-extensions python3-aiohttp python3-mutagen python3-pil mpv ffmpeg
+  packages=(python3 python3-cryptography python3-requests python3-socks python3-typing-extensions python3-aiohttp python3-mutagen python3-pil mpv ffmpeg
     pipewire pipewire-pulse wireplumber rtkit tap-plugins pulseaudio-utils alsa-utils
     ca-certificates curl openssl iproute2 dbus-user-session)
   commands=(python3 mpv ffmpeg pactl wpctl pw-dump openssl curl)

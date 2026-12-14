@@ -495,3 +495,53 @@ async def _run_flac_stream_test(tmp_path: Path, monkeypatch):
 
 def test_stream_proxy_reports_flac_streaminfo_without_changing_payload(tmp_path, monkeypatch):
     asyncio.run(_run_flac_stream_test(tmp_path, monkeypatch))
+
+
+def test_yandex_stream_proxy_validates_decoded_audio_and_range(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    import io
+    import secrets
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from vega import podcasts, yandex
+
+    pytest.importorskip("cryptography")
+    data = b"\x00\x00\x00\x18ftypisom" + secrets.token_bytes(70000)
+    variant = yandex.Stream("https://storage.yandex.net/song", "flac-mp4", secrets.token_bytes(16))
+    cipher = variant.decoder(200, "")
+    encoded = cipher.update(data) + cipher.finalize()
+
+    @asynccontextmanager
+    async def upstream(url, byte_range):
+        assert url == variant.url
+        start = int(byte_range[6:-1]) if byte_range else 0
+        remaining = io.BytesIO(encoded[start:])
+        async def chunks(size):
+            while chunk := remaining.read(size):
+                yield chunk
+        headers = {"Content-Length": str(len(encoded) - start)}
+        if byte_range:
+            headers["Content-Range"] = f"bytes {start}-{len(encoded)-1}/{len(encoded)}"
+        content = SimpleNamespace(readexactly=AsyncMock(side_effect=remaining.read), iter_chunked=chunks)
+        yield SimpleNamespace(content_type="application/octet-stream", headers=headers,
+                              status=206 if byte_range else 200, content=content)
+
+    async def run():
+        app = VegaApp(AppConfig(str(tmp_path), str(tmp_path / "cache"), str(ROOT / "frontend")))
+        ticket = secrets.token_urlsafe(24)
+        app.yandex.streams[ticket] = "test"
+        app.yandex.stream = AsyncMock(return_value=variant)
+        monkeypatch.setattr(podcasts, "remote", upstream)
+        async with TestClient(TestServer(create_app(app))) as client:
+            for start in (0, 27):
+                headers = {"Range": f"bytes={start}-"} if start else {}
+                async with client.get("/internal/yandex/" + ticket, headers=headers) as response:
+                    assert response.status == (206 if start else 200)
+                    assert response.content_type == "audio/mp4"
+                    assert await response.read() == data[start:]
+            app.yandex.stream.return_value = yandex.Stream(variant.url, variant.codec, secrets.token_bytes(16))
+            assert (await client.get("/internal/yandex/" + ticket)).status == 502
+        await app.state.close()
+    asyncio.run(run())

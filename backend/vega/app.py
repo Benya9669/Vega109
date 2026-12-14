@@ -1819,7 +1819,12 @@ class VegaApp:
             "queue_length": len(self.player.queue),
             "server_time": int(time.time()),
         }
-        snapshot["signal_details"] = signal_details(snapshot,self.state.settings["replaygain"])
+        track = snapshot["player"].get("track")
+        if track and track.get("source") == "yandex" and not track.get("cover_art"):
+            # A restored queue or short station entry may lack album metadata.
+            track["cover_art"] = "ym-art-" + track["id"]
+        snapshot["signal_flow"] = []
+        snapshot["signal_details"] = signal_details(snapshot, self.state.settings["replaygain"], snapshot["signal_flow"])
         return snapshot
 
     def queue_snapshot(self) -> dict:

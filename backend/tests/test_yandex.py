@@ -78,7 +78,7 @@ def test_library_and_scoped_stream(tmp_path):
         api.tracks_file_info.return_value = Record(download_info=Record(
             track_id=13, url=url, codec="flac", transport="raw", key=None))
         ticket = music.stream_path(track["id"]).split("/")[-1]
-        assert await music.stream(ticket) == (url, "flac")
+        assert await music.stream(ticket) == ym.Stream(url, "flac")
         api.search.side_effect = RuntimeError(music.token)
         with pytest.raises(ym.MusicError) as error:
             await music.browse({"action": "search", "query": "A"})
@@ -98,7 +98,7 @@ def test_only_full_streams_from_expected_hosts():
     full = Mock(codec="mp3", preview=False, bitrate_in_kbps=192, download_info_url=host+"info")
     full.get_direct_link.return_value = host+"audio"
     api.tracks_download_info.return_value.append(full)
-    assert ym.resolve_stream(api, "12") == (host+"audio", "mp3")
+    assert ym.resolve_stream(api, "12") == ym.Stream(host+"audio", "mp3")
     for url in ("http://storage.yandex.net/", "https://storage.yandex.net.example.org/",
                 "https://127.0.0.1/", "https://test@storage.yandex.net/"):
         with pytest.raises(ym.MusicError):
@@ -145,7 +145,7 @@ def test_packaged_client(tmp_path, monkeypatch):
         item, = (await restored.browse({"action": "search", "query": "test"}))["items"]
         assert item["title"] == "Test"
         ticket = restored.stream_path(item["id"]).split("/")[-1]
-        assert await restored.stream(ticket) == (url, "flac")
+        assert await restored.stream(ticket) == ym.Stream(url, "flac")
         station, songs = await restored.start_station({})
         restored.station = station
         await restored.feedback(station, None, 0, songs[0])
@@ -268,3 +268,57 @@ def test_station_trims_history_only(tmp_path):
     assert player.current is current and player.index == 100
     assert player.queue[-1].id == "111"
     assert app.state.queue[100]["id"] == current.id
+
+
+def test_lossless_transport_and_seeking(tmp_path):
+    pytest.importorskip("cryptography")
+    url = "https://music.storage.yandex.net/song"
+    key = secrets.token_bytes(16)
+    raw = Record(track_id="12", url=url, transport="raw", codec="mp3", key=None)
+    encoded = Record(track_id="12:123", url=url, transport="encraw", codec="flac-mp4", key=key.hex())
+    api = Mock()
+    api.tracks_file_info.side_effect = lambda n, **kw: Record(
+        download_info=raw if kw["transport"] == "raw" else encoded)
+    music = ym.YandexMusic(tmp_path / "session", secrets.token_hex())
+    music._bind("2", secrets.token_hex())
+    music.api = api
+    ticket = music.stream_path("ym-" + music.scope[:20] + "-12").split("/")[-1]
+    stream = asyncio.run(music.stream(ticket))
+    assert stream.codec == "flac-mp4" and stream.key == key
+    assert asyncio.run(music.stream(ticket)) is stream and api.tracks_file_info.call_count == 2
+    assert url not in repr(stream) and key.hex() not in repr(stream)
+    data = secrets.token_bytes(72000)
+    encrypted = stream.decoder(200, "").update(data)
+    for n in (0, 15, 16, 395):
+        decoder = stream.decoder(206, f"bytes {n}-71999/72000")
+        assert decoder.update(encrypted[n:4096]) + decoder.update(encrypted[4096:]) == data[n:]
+    with pytest.raises(ym.MusicError):
+        stream.decoder(206, "")
+    encoded.track_id = "13"
+    assert ym.resolve_stream(api, "12").codec == "mp3"
+    encoded.track_id, encoded.key = "12", "invalid"
+    assert ym.resolve_stream(api, "12").codec == "mp3"
+    asyncio.run(music.login("logout"))
+    assert not music.variants
+
+
+def test_artwork_metadata_and_recovery(tmp_path, monkeypatch):
+    music = ym.YandexMusic(tmp_path / "session", secrets.token_hex())
+    music._bind("2", secrets.token_hex())
+    music.api = Mock()
+    uri = "avatars.mds.yandex.net/get-music/123/"
+    album = Record(id="4", title="Album", cover_uri="https://" + uri + "%25%25")
+    song = Record(id="1", title="Title", artists=[], albums=[album], duration_ms=9000)
+    track = music._track(song)
+    assert track["cover_art"] == "ym-art-" + track["id"]
+    music.art.clear()
+    music.api.tracks.return_value = [song]
+    fetch = AsyncMock(side_effect=[ValueError(), (b"ok", "")])
+    monkeypatch.setattr(ym.podcasts, "fetch", fetch)
+    monkeypatch.setattr(ym, "thumbnail", lambda data, size: data)
+    assert asyncio.run(music.cover(track["id"], 700)) == b"ok"
+    assert [c.args[0] for c in fetch.await_args_list] == ["https://" + uri + s for s in ("600x600", "400x400")]
+    assert music.art[track["id"]] == uri + "%%"
+    assert ym.artwork_uri(Record(cover=Record(items_uri=["//" + uri + "%%"]))) == uri + "%%"
+    for host in ("avatars.yandex.net.example.com", "avatars.yandex.net@localhost", "avatars.yandex.ru:80"):
+        assert not ym.artwork_uri(Record(cover_uri=host + "/test"))

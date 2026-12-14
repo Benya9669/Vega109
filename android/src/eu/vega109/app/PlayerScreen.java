@@ -527,7 +527,8 @@ final class PlayerScreen {
         org.json.JSONArray notices=snapshot.optJSONArray("notices");
         for (int i=0;message.isEmpty() && !external && notices!=null && i<notices.length();i++) {
             if ("bluetooth_idle".equals(notices.optString(i))) message="Телефон подключён, но не передаёт звук";
-            if ("nextcloud_offline".equals(notices.optString(i)) && !bluetooth) message="Nextcloud недоступен";
+            if ("nextcloud_offline".equals(notices.optString(i)) && !bluetooth && track!=null
+                    && "nextcloud".equals(track.optString("source"))) message="Nextcloud недоступен";
         }
         notice.setText(message);
         notice.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);

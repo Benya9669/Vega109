@@ -60,21 +60,75 @@ def media_url(url: str) -> str:
     return url
 
 
-def resolve_stream(api, number: str) -> tuple[str,str]:
-    # Only complete, unencrypted streams offered to this account. No previews.
-    try:
-        response = api.tracks_file_info(number,quality="lossless",codecs=["flac","mp3"],transport="raw")
-        info = response.download_info if response else None
-        if (info and info.transport == "raw" and not info.key and info.codec in ("flac","mp3")
-                and str(info.track_id).split(":")[0] == number):
-            return media_url(info.url),info.codec
-    except Exception as exc:
-        logging.getLogger(__name__).debug("Yandex stream fallback (%s)",type(exc).__name__)
+def artwork_uri(obj) -> str | None:
+    """Keep only trusted avatar paths, including playlist mosaics and album art."""
+    for item in (obj, *(getattr(obj, "albums", None) or [])):
+        cover = getattr(item, "cover", None)
+        for uri in (getattr(item, "cover_uri", None), getattr(cover, "uri", None),
+                    *(getattr(cover, "items_uri", None) or []), getattr(item, "og_image", None)):
+            if not isinstance(uri, str) or len(uri) > 1024:
+                continue
+            path = uri.strip().removeprefix("https://").removeprefix("//")
+            if re.fullmatch(r"avatars(?:\.mds)?\.yandex\.(?:net|ru|com)/[\w.%/-]+", path, re.ASCII):
+                return path.replace("%25%25", "%%")
+    return None
+
+
+@dataclass(frozen=True, repr=False)
+class Stream:
+    url: str
+    codec: str
+    key: bytes = b""
+
+    def decoder(self, status: int, content_range: str):
+        if not self.key:
+            return None
+        # FileDownloadInfo uses AES-CTR. Start at the CDN's actual byte offset,
+        # including a non-aligned seek, without buffering a track on the board.
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        offset = 0
+        if status == 206:
+            match = re.fullmatch(r"bytes (\d{1,18})-(\d{1,18})/(\d{1,18}|\*)", content_range)
+            if not match or int(match[1]) > int(match[2]):
+                raise MusicError("Неверная позиция в потоке")
+            offset = int(match[1])
+        blocks, skip = divmod(offset, 16)
+        ctx = Cipher(algorithms.AES(self.key), modes.CTR(blocks.to_bytes(16, "big"))).decryptor()
+        ctx.update(bytes(skip))
+        return ctx
+
+
+def resolve_stream(api, number: str) -> Stream:
+    fallback = None
+    for transport in ("raw", "encraw"):
+        try:
+            if transport == "encraw":
+                import cryptography.hazmat.primitives.ciphers  # optional on older systems
+            response = api.tracks_file_info(number, quality="lossless",
+                                            codecs=["flac", "flac-mp4", "mp3"], transport=transport)
+            info = response.download_info if response else None
+            if (not info or info.transport != transport or catalogue_id(info.track_id) != number
+                    or getattr(info, "preview", False)):
+                continue
+            if transport == "raw" and info.key:
+                continue
+            if transport == "encraw" and not re.fullmatch("[0-9a-fA-F]{32}", info.key or ""):
+                continue
+            if info.codec in ("flac", "flac-mp4"):
+                return Stream(media_url(info.url), info.codec, bytes.fromhex(info.key or ""))
+            if info.codec == "mp3" and transport == "raw":
+                fallback = Stream(media_url(info.url), "mp3")
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Yandex stream fallback (%s)",type(exc).__name__)
+            if isinstance(exc, TimeoutError) or type(exc).__name__ in ("TimedOut", "UnauthorizedError"):
+                break
+    if fallback:
+        return fallback
     variants = [v for v in api.tracks_download_info(number) or []
                 if v.codec == "mp3" and v.preview is False and v.bitrate_in_kbps > 0]
     for v in sorted(variants,key=lambda x:x.bitrate_in_kbps,reverse=True):
         media_url(v.download_info_url)
-        return media_url(v.get_direct_link()),"mp3"
+        return Stream(media_url(v.get_direct_link()), "mp3")
     raise MusicError("Нет полного потока. Проверьте подписку и доступность трека.")
 
 
@@ -99,6 +153,7 @@ class YandexMusic:
         self.secret = secret.encode()
         self.lock = asyncio.Lock()
         self.streams = {}
+        self.variants: dict[str, Stream] = {}
         self.pending = None
         self.next_poll = self.expires = 0.
         self.api = None
@@ -143,7 +198,9 @@ class YandexMusic:
         token = secrets.token_urlsafe(32)
         self.streams[token] = song
         while len(self.streams)>8:
-            del self.streams[next(iter(self.streams))]
+            old = next(iter(self.streams))
+            del self.streams[old]
+            self.variants.pop(old, None)
         return "/internal/yandex/"+token
 
     def _session(self):
@@ -168,18 +225,22 @@ class YandexMusic:
                           "Яндекс Музыка не ответила. Проверьте подключение и доступ к подписке.")
             raise MusicError(self.error) from None
 
-    async def stream(self, token: str) -> tuple[str,str]:
+    async def stream(self, token: str) -> Stream:
         # A slow catalogue/feedback request must not stall mpv on track changes.
         song = self.streams.get(token, "")
         number = self.resolve(song)
+        if token in self.variants:
+            return self.variants[token]
         if self.lock.locked():
             credential = self.token
             result = await self._invoke(lambda: resolve_stream(client(credential), number))
-            if self.streams.get(token) != song:
-                raise MusicError("Сессия воспроизведения завершена")
-            return result
-        async with self.lock:
-            return await self._invoke(lambda: resolve_stream(self._session(), number))
+        else:
+            async with self.lock:
+                result = await self._invoke(lambda: resolve_stream(self._session(), number))
+        if self.streams.get(token) != song:
+            raise MusicError("Сессия воспроизведения завершена")
+        # All Range requests for one mpv ticket must refer to the same file.
+        return self.variants.setdefault(token, result)
 
     async def login(self, action: str) -> dict:
         async with self.lock:
@@ -188,6 +249,7 @@ class YandexMusic:
                 self.api = self.pending = None
                 self.token = self.scope = self.uid = self.error = ""
                 self.streams.clear()
+                self.variants.clear()
                 self.art.clear()
                 self.stations.clear()
                 self.likes = self.station = None
@@ -228,14 +290,17 @@ class YandexMusic:
         return {"configured":False,"code":self.pending.user_code,"url":self.pending.verification_url,
                 "interval":max(3,self.pending.interval)}
 
+    def _remember_art(self, key: str, uri: str) -> None:
+        self.art[key] = uri
+        if len(self.art) > 512:
+            del self.art[next(iter(self.art))]
+
     def _track(self, song) -> dict:
         key = "ym-"+self.scope[:20]+"-"+identifier(catalogue_id(song.id))
         album = song.albums[0] if song.albums else None
-        artwork = song.cover_uri or getattr(album, "cover_uri", None)
+        artwork = artwork_uri(song)
         if artwork:
-            self.art[key] = artwork
-            if len(self.art)>512:
-                del self.art[next(iter(self.art))]
+            self._remember_art(key, artwork)
         return Track(key,str(song.title or "Без названия")[:240],
                      artist=", ".join(a.name for a in song.artists if a.name)[:240],
                      album=str(album.title or "")[:240] if album else "",
@@ -246,14 +311,26 @@ class YandexMusic:
 
     async def cover(self, key: str, size: int) -> bytes:
         uri = self.art.get(key)
-        if not uri:
+        if not uri and not key.startswith("card-"):
             async with self.lock:
                 number = self.resolve(key)
-                uri = await self._invoke(lambda:self._session().tracks([number])[0].cover_uri)
-        if not uri or not uri.startswith("avatars.yandex.net/"):
+                uri = self.art.get(key) or await self._invoke(
+                    lambda: artwork_uri(next(iter(self._session().tracks([number]) or []), None)))
+                if uri:
+                    self._remember_art(key, uri)
+        if not uri:
             raise MusicError("Нет обложки")
-        raw,_ = await podcasts.fetch(media_url("https://"+uri.replace("%%","400x400")))
-        return await asyncio.to_thread(thumbnail,raw,size)
+        primary = "200x200" if size <= 200 else "600x600"
+        for resolution in (primary, "400x400"):
+            try:
+                url = media_url("https://" + uri.replace("%%", resolution))
+                raw, _ = await podcasts.fetch(url)
+                return await asyncio.to_thread(thumbnail, raw, size)
+            except Exception as exc:
+                logging.getLogger(__name__).debug("Yandex artwork %s (%s)", resolution, type(exc).__name__)
+                if "%%" not in uri:
+                    break
+        raise MusicError("Обложка Яндекс Музыки недоступна")
 
     async def browse(self, query: dict) -> dict:
         async with self.lock:
@@ -276,16 +353,11 @@ class YandexMusic:
         count = getattr(obj, "track_count", None)
         if count is not None:
             subtitle = (subtitle + " · " if subtitle else "") + f"Треков {count}"
-        cover = getattr(obj, "cover", None)
-        uri = (getattr(obj, "cover_uri", None) or getattr(cover, "uri", None)
-               or next(iter(getattr(cover, "items_uri", None) or []), None)
-               or getattr(obj, "og_image", None))
+        uri = artwork_uri(obj)
         art = None
-        if uri and uri.startswith("avatars.yandex.net/"):
+        if uri:
             token = "card-" + hashlib.sha256((self.scope + uri).encode()).hexdigest()[:32]
-            self.art[token] = uri
-            if len(self.art) > 512:
-                del self.art[next(iter(self.art))]
+            self._remember_art(token, uri)
             art = "ym-art-" + token
         return {"id": key, "kind": kind, "title": str(title or "Без названия")[:180],
                 "subtitle": subtitle[:200], "cover_art": art}

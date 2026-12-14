@@ -31,33 +31,49 @@ final class ConsolePanel {
         }
         box=a.column();
         info="Плеер".equals(title);
-        box.setBackground(RemoteChrome.round(a,info?PANEL:0xff1c2124,info?0:4,info?0xff444d52:0xff697276));
-        int pad=a.dp(info?17:21);
+        box.setBackground(RemoteChrome.round(a,info?PANEL:0xff1c2124,info?14:4,info?0xff444d52:0xff697276));
+        int pad=a.dp(info?12:21);
         box.setPadding(pad,pad,pad,pad);
         Button close=RemoteChrome.small(a,a.button("Закрыть",()->dialog.dismiss()));
         TextView heading=a.text(title,info?20:21.6f,true);
         heading.setLetterSpacing(-.04f);
+        LinearLayout header=a.row();
+        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         if(info) {
-            box.addView(close,-2,a.dp(34));
-            heading.setPadding(0,a.dp(16),0,0);
-            box.addView(heading,-1,a.dp(45));
+            close.setText("×");
+            close.setContentDescription("Закрыть");
+            close.setTextSize(20);
+            close.setPadding(0,0,0,0);
+            header.addView(close,a.dp(40),a.dp(40));
+            header.setPadding(0,0,0,a.dp(8));
+            fixedHeader=header;
         } else {
-            LinearLayout header=a.row();
-            header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
             header.addView(close);
             box.addView(header);
         }
     }
 
+    private LinearLayout fixedHeader;
     private boolean info;
     private void show() {
         if(host!=null) return;
         ScrollView scroll=new ScrollView(a);
         scroll.addView(box);
-        dialog=new AlertDialog.Builder(a).setView(scroll).create();
+        View content=scroll;
+        if(fixedHeader!=null) {
+            LinearLayout panel=a.column();
+            panel.setBackground(box.getBackground());
+            box.setBackground(null);
+            box.setPadding(0,0,0,0);
+            panel.setPadding(a.dp(12),a.dp(8),a.dp(12),a.dp(12));
+            panel.addView(fixedHeader);
+            panel.addView(scroll);
+            content=panel;
+        }
+        dialog=new AlertDialog.Builder(a).setView(content).create();
         dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         dialog.show();
-        int width=Math.min(a.dp(info?400:480),a.getResources().getDisplayMetrics().widthPixels-a.dp(38));
+        int width=Math.min(a.dp(info?440:480),a.getResources().getDisplayMetrics().widthPixels-a.dp(info?22:38));
         dialog.getWindow().setLayout(width,-2);
     }
 
@@ -850,74 +866,198 @@ final class ConsolePanel {
             (bt.optBoolean("fault")?" · Проверьте маршрут звука":"");
     }
 
-    private Button utility(RemoteChrome.Flow row,String title,Runnable run) {
-        Button b=a.button(title,run);
-        PlayerScreen.metal(a,b,false);
-        b.setTypeface(a.regular);
-        b.setTextSize(12);
-        b.setPadding(a.dp(10),0,a.dp(10),0);
-        row.addView(b,-2,a.dp(40));
+    private Button tool(String label,String icon,Runnable run) {
+        Button b=RemoteChrome.small(a,a.button(label,run));
+        b.setPadding(a.dp(5),a.dp(4),a.dp(5),a.dp(4));
+        b.setMinHeight(a.dp(40));
+        if(icon!=null) {
+            b.setCompoundDrawablePadding(a.dp(3));
+            b.setCompoundDrawables(null,RemoteChrome.drawable(a,icon,17,METAL),null,null);
+        }
         return b;
     }
 
+    private void option(LinearLayout row,Button b) {
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+        if(row.getChildCount()>0) lp.leftMargin=a.dp(6);
+        row.addView(b,lp);
+    }
+
+    private void heading(String label) {
+        TextView t=RemoteChrome.eyebrow(a,label);
+        t.setTextColor(0xffb6c4c6);
+        t.setPadding(0,a.dp(16),0,a.dp(9));
+        box.addView(t);
+    }
+
+    private void drawFlow(LinearLayout path,JSONArray flow) {
+        path.removeAllViews();
+        for(int i=0;i<flow.length();i++) {
+            JSONObject stage=flow.optJSONObject(i);
+            String kind=value(stage,"icon","inputs");
+            boolean change="change".equals(kind);
+            if(!java.util.Arrays.asList("bt","library","usb","hifi","radio","diagnostic","eq").contains(kind))
+                kind=change?"refresh":"inputs";
+            LinearLayout row=a.row(),copy=a.column();
+            row.setGravity(android.view.Gravity.TOP);
+            FrameLayout rail=new FrameLayout(a);
+            if(i+1<flow.length()) {
+                View line=new View(a);
+                line.setBackgroundColor(0xff365854);
+                rail.addView(line,new FrameLayout.LayoutParams(a.dp(1),-1,android.view.Gravity.CENTER_HORIZONTAL));
+                copy.setPadding(0,0,0,a.dp(13));
+            }
+            int orange=0xfff3c58b;
+            ImageView glyph=new ImageView(a);
+            glyph.setBackground(RemoteChrome.round(a,change?0xff392e22:0xff1c3130,15,0));
+            glyph.setImageDrawable(RemoteChrome.drawable(a,kind,17,change?orange:BLUE));
+            glyph.setScaleType(ImageView.ScaleType.CENTER);
+            rail.addView(glyph,a.dp(30),a.dp(30));
+            row.addView(rail,a.dp(30),-1);
+            row.addView(new View(a),a.dp(11),1);
+            String detail=value(stage,"detail",""),note=value(stage,"note","");
+            TextView title=a.text(value(stage,"title","")+(change?"   "+detail:""),change?13:14,true);
+            if(change) title.setTextColor(orange);
+            copy.addView(title);
+            if(!change && !detail.isEmpty()) {
+                TextView text=a.text(detail,13,false);
+                text.setTextColor(0xffced9db);
+                text.setPadding(0,a.dp(3),0,0);
+                copy.addView(text);
+            }
+            if(!note.isEmpty()) {
+                TextView text=a.text(note,12,false);
+                text.setTextColor(MUTED);
+                text.setPadding(0,a.dp(4),0,0);
+                copy.addView(text);
+            }
+            copy.setMinimumHeight(a.dp(30));
+            copy.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+            path.addView(row);
+        }
+    }
+
+    private LinearLayout path;
+    private String previousPath, previousTrack;
+
+    void refreshDetails(JSONObject s) {
+        if(dialog==null || !dialog.isShowing() || busy) return;
+        String current=detailKey(s);
+        if(!current.equals(previousTrack)) {
+            box.removeAllViews();
+            populateDetails(s);
+        } else if(s.has("signal_flow") && !s.optString("signal_flow").equals(previousPath)) {
+            drawFlow(path,s.optJSONArray("signal_flow"));
+            previousPath=s.optString("signal_flow");
+        }
+    }
+
+    private String detailKey(JSONObject s) {
+        JSONObject bt=object(s,"bluetooth");
+        return object(s,"source").optString("active")+"|"+object(s,"player").optString("track")
+                +"|"+object(bt,"avrcp").optString("track")+"|"+object(s,"music").optString("label")
+                +"|"+object(s,"output").isNull("active")+"|"+btStatus(bt)+"|"+s.optLong("sleep_until");
+    }
+
     void details() {
-        JSONObject s=a.state(),out=object(s,"output"),fmt=object(out,"format");
-        JSONObject bt=object(s,"bluetooth"),device=object(bt,"connected_device"),music=object(s,"music");
+        begin("Плеер");
+        populateDetails(a.state());
+        show();
+        a.detailsPanel=this;
+        dialog.setOnDismissListener(d->{ if(a.detailsPanel==this) a.detailsPanel=null; });
+    }
+
+    private void populateDetails(JSONObject s) {
+        previousTrack=detailKey(s);
+        previousPath=s.optString("signal_flow");
+        JSONObject out=object(s,"output"),bt=object(s,"bluetooth"),device=object(bt,"connected_device"),music=object(s,"music");
         boolean bluetooth="bluetooth".equals(object(s,"source").optString("active"));
         boolean external=!value(music,"active","").isEmpty();
-        JSONObject track=(bluetooth?object(bt,"avrcp"):object(s,"player")).optJSONObject("track");
-        begin("Плеер");
-        note(external?music.optString("label"):track==null?"":value(track,"title",""));
-        String source=external?music.optString("label"):bluetooth?(bt.isNull("codec")?"Bluetooth":DeviceScreen.codecName(bt.optString("codec"))):
-                RemoteChrome.libraryName(track!=null?track.optString("source"):"")+" · mpv";
-        String mode=object(out,"hifi").optString("mode");
-        String dsp="direct".equals(mode)?"Прямой › ":!object(out,"equalizer").optBoolean("active")?""
-                :"parametric".equals(mode)?"PEQ › ":"EQ · 8 полос › ";
-        int rate=fmt.optInt("actual_rate");
-        String format=value(fmt,"actual_format","");
-        if(rate>0) format+=(format.isEmpty()?"":" · ")+
-                java.text.NumberFormat.getInstance(new java.util.Locale("ru")).format(rate/1000d)+" кГц";
-        if (!out.isNull("active")) format=value(fmt,"actual_label",format);
-        JSONArray path=s.optJSONArray("signal_details");
-        if(path!=null) {
-            section("Путь сигнала");
-            for(int i=0;i<path.length();i++) note((i+1)+"   "+path.optString(i));
-        } else note(source+" › PipeWire › "+dsp+(out.isNull("active")?"Нет ЦАПа":"USB DAC")+
-            (format.isEmpty()?"":" › "+format));
-        note(value(object(out,"active"),"description","Подключите USB-ЦАП"));
+        JSONObject track=external?null:(bluetooth?object(bt,"avrcp"):object(s,"player")).optJSONObject("track");
+        LinearLayout song=a.row(),text=a.column();
+        FrameLayout art=new FrameLayout(a);
+        View sleeve=new View(a);
+        sleeve.setBackground(new PlayerScreen.RecordSleeve());
+        ImageView image=new ImageView(a);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        art.addView(sleeve,-1,-1);
+        art.addView(image,-1,-1);
+        song.addView(art,a.dp(52),a.dp(52));
+        String id=track==null?"":value(track,"cover_art","");
+        if(!id.isEmpty()) a.cover("/api/cover/"+android.net.Uri.encode(id)+"?size=120",image,sleeve);
+        String title=external?music.optString("label"):track!=null?value(track,"title",""):
+                bluetooth?"Bluetooth":"Нет источника";
+        TextView name=a.text(title,17,true);
+        name.setSingleLine();
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.addView(name);
+        if(track!=null) {
+            TextView artist=a.text(value(track,"artist",value(track,"album","")),14,false);
+            artist.setTextColor(MUTED);
+            artist.setSingleLine();
+            artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            artist.setPadding(0,a.dp(3),0,0);
+            text.addView(artist);
+        }
+        text.setPadding(a.dp(12),0,a.dp(8),0);
+        song.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+        boolean library=track!=null && "nextcloud".equals(object(s,"source").optString("active"));
+        if(library) {
+            Button star=tool("",null,()->send("/api/collection/favorite",json("track",track),null));
+            star.setContentDescription("Изменить избранное Vega");
+            RemoteChrome.icon(a,star,"heart",17,METAL);
+            song.addView(star,a.dp(40),a.dp(40));
+        }
+        box.addView(song);
+        LinearLayout shortcuts=a.row();
+        shortcuts.setPadding(0,a.dp(12),0,0);
+        option(shortcuts,tool("Заставка","display",()->{dialog.dismiss(); a.showAmbient();}));
+        if(library && s.optBoolean("lyrics") && !"yandex".equals(track.optString("source"))
+                && !"podcast".equals(track.optString("source")))
+            option(shortcuts,tool("Текст песни","queue",()->{dialog.dismiss(); new LyricsPanel(a,track);}));
+        option(shortcuts,tool("Эфир","radio",()->{dialog.dismiss(); music();}));
+        box.addView(shortcuts);
+        heading("Путь сигнала");
+        path=a.column();
+        path.setBackground(RemoteChrome.round(a,0xff111618,10,0xff30393c));
+        path.setPadding(a.dp(10),a.dp(10),a.dp(10),a.dp(10));
+        JSONArray flow=s.optJSONArray("signal_flow");
+        if(flow==null) {
+            flow=new JSONArray();
+            JSONArray old=s.optJSONArray("signal_details");
+            if(old!=null) for(int i=0;i<old.length();i++) flow.put(json("title",old.optString(i)));
+            flow.put(json("icon","usb","title",value(object(out,"active"),"description","Подключите USB-ЦАП")));
+        }
+        drawFlow(path,flow);
+        box.addView(path);
         signalCheck(null,null);
-        if(a.moduleEnabled("bluetooth")) note(btStatus(bt));
-        box.addView(RemoteChrome.small(a,a.button("Заставка",()->{
-            dialog.dismiss();
-            a.showAmbient();
-        })),-1,a.dp(38));
-        if (s.optBoolean("lyrics") && !external && !bluetooth && track!=null)
-            box.addView(RemoteChrome.small(a,a.button("Текст песни",()->{
-                dialog.dismiss();
-                new LyricsPanel(a,track);
-            })),-1,a.dp(38));
         long remaining=s.optLong("sleep_until")-s.optLong("server_time");
-        RemoteChrome.Flow timers=new RemoteChrome.Flow(a,6);
-        TextView timer=a.text(remaining>0?"Сон · "+((remaining+59)/60)+" мин":"Таймер сна",12,false);
-        timers.addView(timer,-2,a.dp(40));
+        heading("Таймер сна"+(remaining>0?" · "+((remaining+59)/60)+" мин":""));
+        LinearLayout timers=a.row();
         for(int n:new int[]{15,30,60,0}) {
-            Button b=utility(timers,n==0?"Выкл":String.valueOf(n),()->send("/api/timer",json("minutes",n),null));
+            Button b=tool(n==0?"Выкл":n+" мин",null,()->send("/api/timer",json("minutes",n),null));
             b.setContentDescription(n==0?"Отключить таймер сна":"Сон через "+n+" мин");
+            option(timers,b);
         }
-        utility(timers,"Эфир",()->{dialog.dismiss(); music();});
-        if(!out.isNull("active")) utility(timers,"Восстановить звук",()->send("/api/output/repair",json(),null));
-        if(device.optBoolean("paired")) utility(timers,"Переподключить BT",()->send("/api/bluetooth/action",
-                json("action","reconnect","address",device.optString("address")),null));
-        box.addView(new View(a),-1,a.dp(18));
         box.addView(timers);
-        if(bluetooth || external) box.addView(new View(a),-1,a.dp(14));
-        if(!external && !bluetooth && track!=null) {
-            Button favorite=a.button("Изменить избранное",()->send("/api/collection/favorite",json("track",track),null));
-            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-2,-2);
-            size.topMargin=a.dp(14);
-            box.addView(favorite,size);
+        if(a.moduleEnabled("bluetooth")) {
+            TextView status=a.text("Bluetooth · "+btStatus(bt),13,false);
+            status.setTextColor(MUTED);
+            status.setCompoundDrawables(RemoteChrome.drawable(a,"bt",17,MUTED),null,null,null);
+            status.setCompoundDrawablePadding(a.dp(8));
+            status.setPadding(0,a.dp(14),0,0);
+            box.addView(status);
+            if(device.optBoolean("paired")) {
+                box.addView(new View(a),-1,a.dp(10));
+                box.addView(tool("Переподключить Bluetooth",null,()->send("/api/bluetooth/action",
+                        json("action","reconnect","address",device.optString("address")),null)),-1,-2);
+            }
         }
-        show();
+        if(!out.isNull("active")) {
+            box.addView(new View(a),-1,a.dp(10));
+            box.addView(tool("Восстановить звук",null,()->send("/api/output/repair",json(),null)),-1,-2);
+        }
     }
 
     private void signalCheck(TextView report, Button share) {

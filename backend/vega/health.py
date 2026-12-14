@@ -77,7 +77,7 @@ class PcmWatchdog:
         return self.state == "stalled"
 
 
-def signal_details(snapshot: dict, replaygain: str) -> list[str]:
+def signal_details(snapshot: dict, replaygain: str, flow: list[dict] | None = None) -> list[str]:
     """Describe the selected source only. Never infer bit transparency from rates."""
     player, bt, out = (snapshot[k] for k in ("player", "bluetooth", "output"))
     track = player.get("track") or {}
@@ -85,11 +85,21 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
     active = snapshot["source"]["active"]
     music = snapshot["music"].get("active")
     lines = []
+
+    def stage(icon: str, title: str, detail: str = "", note: str = "") -> None:
+        if flow is not None:
+            flow.append({"icon": icon, "title": title, "detail": re.sub(r"(?<=\d)\.(?=\d+ кГц)", ",", detail),
+                         "note": note})
+
+    def change(before: int, after: int) -> str:
+        return f"{before/1000:g} → {after/1000:g} кГц".replace(".", ",")
+
     rate = 0
     sent_rate = 0
     if music:
         lines.append({"radio":"Интернет-радио", "airplay":"AirPlay", "dlna":"DLNA",
                       "spotify":"Spotify Connect"}.get(music,"Эфир"))
+        stage("radio", lines[0])
     elif active == "bluetooth":
         lines.append("Bluetooth · " + (bt.get("codec") or "кодек неизвестен"))
         lines.append("A2DP · " + ("поток активен" if bt.get("transport_active") else "ожидание"))
@@ -107,6 +117,7 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
             lines.append("Для выбранного кодека не найден локальный декодер")
         elif policy != "auto" and bt.get("codec") and bt["codec"].lower().replace(" ", "_") != policy:
             lines.append("Согласован другой кодек. Проверьте поддержку на телефоне и переподключитесь.")
+        stage("bt", "Bluetooth", lines[0].partition(" · ")[2] + " · " + lines[1], "\n".join(lines[2:]))
     elif track and active == "nextcloud":
         audio = player["audio_info"]
         rate = audio.get("sample_rate")
@@ -118,23 +129,39 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
         if audio.get("bitrate"):
             parts.append(f'{audio["bitrate"]} кбит/с')
         lines.append(" · ".join(p for p in parts if p))
+        stage("library", parts[0], lines[0].partition(" · ")[2])
         pcm = player.get("pcm") or {}
-        for stage, label in (("decoder", "Декодер mpv"), ("output", "Выход mpv")):
-            params = pcm.get(stage)
+        decoded = {}
+        for endpoint, label in (("decoder", "Декодер mpv"), ("output", "Выход mpv")):
+            params = pcm.get(endpoint)
             if params:
                 channels = params["channels"]
                 layout = " · стерео" if channels == 2 else f" · {channels} кан." if channels else ""
                 lines.append(f'{label} · PCM {params["format"]} · {params["rate"]/1000:g} кГц{layout}')
+                decoded[endpoint] = lines[-1].partition(" · ")[2]
         if pcm.get("output"):
             sent_rate = pcm["output"]["rate"]
             if pcm.get("decoder") and pcm["decoder"]["rate"] != sent_rate:
                 lines.append("mpv меняет частоту дискретизации")
+        options = []
         if cfg.get("gapless"):
             lines.append("Gapless · " + ("следующий трек подготовлен" if player.get("prefetched") else "без предзагрузки"))
+            options.append(lines[-1].replace(" · ", " "))
         lines.append("mpv · ReplayGain " + ("выкл" if cfg["mode"]=="direct" or replaygain=="off" else replaygain))
+        options.append(lines[-1].partition(" · ")[2])
+        if decoded.get("decoder") and decoded["decoder"] != decoded.get("output"):
+            stage("hifi", "Декодер mpv", decoded["decoder"])
+        if decoded.get("output") or not decoded:
+            stage("hifi", "Выход mpv" if len(set(decoded.values())) > 1 else "mpv", decoded.get("output", ""))
+        if flow:
+            flow[-1]["note"] = " · ".join(options)
+        if sent_rate and pcm.get("decoder") and pcm["decoder"]["rate"] != sent_rate:
+            stage("change", "В mpv", change(pcm["decoder"]["rate"], sent_rate))
     else:
         lines.append("Ожидание источника")
+        stage("inputs", lines[0])
     if not out["active"]:
+        stage("usb", "Подключите USB-ЦАП")
         return lines + ["Подключите USB-ЦАП"]
     effect = ("Прямой режим" if cfg["mode"]=="direct" else
               "EQ неактивен" if not out["equalizer"]["active"] else
@@ -146,20 +173,31 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
             effect += " · Loudness"
     vol = snapshot["volume"]
     lines.append("PipeWire · " + effect + (" · MUTE" if vol["muted"] else f' · {vol["percent"]}%'))
+    effects = lines[-1].partition(" · ")[2]
+    level = ""
     if not vol["muted"] and vol.get("effective", vol["percent"]) != vol["percent"]:
-        lines.append(f'С учётом уровня источника · {vol["effective"]}%')
-    lines.append("USB-ЦАП · " + (fmt.get("actual_label") or "нет данных о потоке"))
+        level = f'С учётом уровня источника · {vol["effective"]}%'
+        lines.append(level)
+    stage("eq", "PipeWire", effects, level)
+    actual = fmt.get("actual_label") or "нет данных о потоке"
+    lines.append("USB-ЦАП · " + actual)
+    stage("usb", "USB-ЦАП", actual.removeprefix("ЦАП · "), out["active"].get("description", ""))
     if sent_rate and fmt.get("actual_rate") and player["playing"] and sent_rate != fmt["actual_rate"]:
         lines.append("Частота меняется после mpv")
+        stage("change", "После mpv", change(sent_rate, fmt["actual_rate"]))
     elif rate and fmt.get("actual_rate") and player["playing"] and rate != fmt["actual_rate"]:
         lines.append("Частоты файла и выхода различаются")
+        if not (sent_rate and pcm.get("decoder") and pcm["decoder"]["rate"] != sent_rate):
+            stage("change", "Файл → ЦАП", change(rate, fmt["actual_rate"]))
     if cfg["mode"]=="direct":
+        start = len(lines)
         if rate and not music and active == "nextcloud" and player["playing"]:
             if vol["muted"] or vol.get("effective", vol["percent"]) != 100:
                 lines.append("Побитовая передача невозможна при изменении громкости")
             elif sent_rate and rate == sent_rate == fmt.get("actual_rate"):
                 lines.append("Частоты файла, выхода mpv и ЦАП совпадают")
         lines.append("Побитовое совпадение не проверено")
+        stage("diagnostic", "Прямой режим", "\n".join(lines[start:]))
     return lines
 
 

@@ -1038,6 +1038,10 @@ public final class MainActivity extends Activity {
     }
 
     void cover(String path, ImageView view, View placeholder) {
+        cover(path, view, placeholder, path.startsWith("/api/cover/ym-art-") && path.endsWith("?size=700"));
+    }
+
+    private void cover(String path, ImageView view, View placeholder, boolean retry) {
         if (path.equals(view.getTag())) return;
         view.setTag(path);
         view.setImageDrawable(null);
@@ -1057,7 +1061,7 @@ public final class MainActivity extends Activity {
             if (image.get() == null) return;
             try {
                 Bitmap bitmap = target.cover(path);
-                if (bitmap == null) return;
+                if (bitmap == null) throw new IOException("Обложка недоступна");
                 runOnUiThread(() -> {
                     if (client != target || generation != screenGeneration || !authorized) return;
                     artwork.put(path, bitmap);
@@ -1069,7 +1073,18 @@ public final class MainActivity extends Activity {
                     }
                 });
             } catch (IOException ignored) {
-                // The native cover placeholder stays visible when artwork is unavailable.
+                // Retry the current player once, only while still bound to this track.
+                if (retry) runOnUiThread(() -> {
+                    ImageView bound = image.get();
+                    if (bound == null) return;
+                    bound.postDelayed(() -> {
+                        View label = fallback.get();
+                        if (client != target || generation != screenGeneration || !authorized
+                                || !bound.isAttachedToWindow() || label == null || !path.equals(bound.getTag())) return;
+                        bound.setTag(null);
+                        cover(path, bound, label, false);
+                    }, 2500);
+                });
             }
         });
     }
@@ -1159,7 +1174,10 @@ public final class MainActivity extends Activity {
         renderTab();
     }
 
+    ConsolePanel detailsPanel;
+
     private void renderTab() {
+        if(detailsPanel!=null) detailsPanel.refreshDetails(snapshot);
         chrome.update(snapshot,tab==4?1:tab);
         if(tab==4) yandex.update(snapshot,chrome.mini.getVisibility()==View.VISIBLE);
         if(tab==1 || tab==2) (tab==1?library:queue).reserveMini(chrome.mini.getVisibility()==View.VISIBLE);

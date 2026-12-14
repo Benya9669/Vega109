@@ -27,6 +27,9 @@ def test_pcm_path_separates_file_decoder_and_output(tmp_path):
         assert "FLAC · 24 бит · 96 кГц · 2814 кбит/с" in path
         assert "Декодер mpv · PCM s32 · 96 кГц" in path and "Выход mpv · PCM float · 48 кГц" in path
         assert "mpv меняет частоту" in path and "Частота меняется после mpv" in path
+        flow = app.snapshot()["signal_flow"]
+        assert [row["detail"] for row in flow if row["icon"] == "change"] == ["96 → 48 кГц", "48 → 44,1 кГц"]
+        assert any(row["icon"] == "usb" and "32 бит" in row["detail"] for row in flow)
         app.active_source = "bluetooth"
         assert not any("mpv" in s for s in app.snapshot()["signal_details"])
         app.player.loaded = False

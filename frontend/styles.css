@@ -1113,13 +1113,11 @@ input,select { accent-color:var(--amber); }
 .peq-row { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .hi-peq { margin:16px 0; }
 #diag-summary { white-space:pre-line; line-height:1.9; font-size:14px; color:var(--text); }
-.signal-steps { margin:0; padding:0 0 0 20px; }
-.signal-steps li { padding:7px; color:var(--text); border-bottom:1px solid #ffffff15; }
 .signal-check { margin:12px 0; }
 .signal-check button { width:100%; min-height:38px; }
 [data-settings-panel="display"] .field + .field { margin-top:14px; }
 [data-settings-panel="display"] .form-note { margin-top:12px; font-size:12px; }
-[data-action="display-save"], #player-details [data-action="ambient"] { width:100%; min-height:38px; }
+[data-action="display-save"] { width:100%; min-height:38px; }
 .display-night { display:flex; gap:9px; align-items:center; min-height:52px; }
 .display-night input { accent-color:#91ecde; }
 .night-player #now-content, .night-player #ambient button { filter:brightness(.58); }
@@ -1151,7 +1149,6 @@ input,select { accent-color:var(--amber); }
   margin-top:10px; padding:12px; white-space:pre-line; line-height:1.75;
   font-size:14px; color:var(--text); background:var(--bg); border-left:3px solid #91ecde;
 }
-.signal-steps li::marker { color:#91ecde; }
 .hi-peq summary { cursor:pointer; padding:8px 0; }
 .peq-paste { margin:8px 0 16px; }
 .peq-paste textarea { background:#101416; color:var(--text); border:1px solid #536167; border-radius:4px;
@@ -1175,8 +1172,6 @@ input,select { accent-color:var(--amber); }
   color:var(--text-dim); background:transparent; border:0; text-align:center;
   font:inherit; font-size:16px; overflow-wrap:anywhere; }
 .lyric-lines button[aria-current] { color:#bdeafa; background:#253940; font-weight:bold; }
-#player-details [data-action="lyrics"] { width:100%; min-height:38px; margin:4px 0; }
-#player-details { width:min(92vw,400px); color:var(--text); border:1px solid var(--line); background:var(--panel); overflow-wrap:anywhere; }
 #music-dialog { width:min(94vw,590px); max-height:90dvh; padding:20px; overflow:auto; background:#1b2023; color:var(--text); border:1px solid #687273; border-radius:4px; overscroll-behavior:contain; }
 #music-dialog .card-head { align-items:center; }
 #music-error:empty { display:none; }
@@ -1187,9 +1182,6 @@ input,select { accent-color:var(--amber); }
 #music-dialog summary { cursor:pointer; }
 #music-dialog .form-row { flex-wrap:wrap; }
 #music-dialog::backdrop,#player-details::backdrop { background:#0009; }
-#player-details h2 { margin:15px 0; }
-#player-details .utility { margin-bottom:15px; }
-#player-details .utility button { min-height:40px; }
 @media (max-width:980px), (pointer:coarse) and (max-height:600px) {
   html:has(.player-open:not([hidden])),body:has(.player-open:not([hidden])) { overflow:hidden; overscroll-behavior:none; }
   .app.player-open { position:fixed; inset:0; height:100dvh; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
@@ -1490,4 +1482,53 @@ input,select { accent-color:var(--amber); }
 .ym-options { scroll-margin-block:100px 165px; }
 @media(max-width:680px) {
   .ym-tabs { mask-image:linear-gradient(to left,transparent,#000 12px); padding-right:12px; }
+}
+
+/* Player inspector */
+#player-details {
+  width:min(94vw,440px); max-width:none; max-height:93dvh; padding:0;
+  color:var(--text); background:var(--panel); border:1px solid #495356;
+  border-radius:14px; box-shadow:0 12px 64px #0009; overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+.detail-bar,.detail-song,.detail-shortcuts,.sleep-options,.detail-bt,#player-details h3 {
+  display:flex; align-items:center; gap:8px;
+}
+.detail-bar {
+  position:sticky; top:0; z-index:2; justify-content:space-between;
+  padding:8px 14px 6px 18px; background:var(--panel); border-bottom:1px solid var(--line);
+}
+#player-details h2 { font-size:20px; letter-spacing:-.03em; margin:0; }
+#player-details h3 { font-size:11px; text-transform:uppercase; letter-spacing:.12em; color:#b6c4c6; margin:17px 0 9px; }
+#player-details .button { display:flex; align-items:center; justify-content:center; min-height:40px; padding:6px; gap:6px; }
+#player-details svg { width:17px; height:17px; flex:none; }
+.detail-bar button,.detail-song button { width:40px; flex:none; }
+.detail-body { padding:14px 16px 16px; }
+.detail-song { gap:12px; }
+.detail-song .ym-cover { width:52px; }
+.detail-song div { flex:1; min-width:0; }
+.detail-song strong,.detail-song small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.detail-song strong { font-size:17px; }
+.detail-song small { color:var(--muted); font-size:14px; margin-top:3px; }
+.detail-shortcuts { margin-top:12px; gap:6px; }
+.detail-shortcuts button { flex:auto; }
+.detail-flow { background:#111618; border:1px solid #30393c; border-radius:10px; padding:12px; }
+.flow-row { position:relative; display:flex; gap:11px; font-size:13px; line-height:1.45; color:#ced9db; }
+.flow-row >div>:is(small,div) { white-space:pre-line; }
+.flow-row:not(:last-child) { padding-bottom:13px; }
+.flow-row:not(:last-child)::before { content:""; position:absolute; left:14px; top:30px; bottom:0; width:1px; background:#365854; }
+.flow-row>span { display:grid; place-items:center; width:30px; height:30px; flex:none; border-radius:50%; color:var(--amber); background:#1c3130; }
+.flow-row strong { color:var(--text); font-size:14px; }
+.flow-row small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
+.conversion>span { color:#f3c58b; background:#392e22; }
+.conversion>div { display:flex; flex-wrap:wrap; align-items:center; gap:2px 9px; }
+.conversion,.conversion strong { color:#f3c58b; font-size:13px; }
+.detail-tools { border-top:1px solid var(--line); margin-top:14px; }
+.sleep-options button { flex:1; }
+.detail-bt { color:var(--muted); font-size:13px; margin:15px 0 0; }
+.detail-tools>.button { margin-top:10px; width:100%; }
+@media (max-width:390px) {
+  #player-details .detail-shortcuts button { flex-direction:column; font-size:12px; gap:3px; }
+  .detail-body { padding:12px; }
+  .sleep-options { gap:5px; }
+  .detail-flow { padding:10px; }
 }

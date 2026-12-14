@@ -780,6 +780,8 @@ def create_app(vega: VegaApp) -> web.Application:
             cache_control = "private, max-age=60"
         if cover_id.startswith(("smb-art-", "usb-art-", "podcast-art-", "dav-art-")):
             cache_control = "private, max-age=60"
+        if cover_id.startswith("ym-art-"):
+            cache_control = "private, max-age=900" if content_type == "image/jpeg" else "private, no-store"
         if cover_id.startswith("bt-art-"):
             cache_control = "private, no-store"
         return web.Response(
@@ -795,12 +797,13 @@ def create_app(vega: VegaApp) -> web.Application:
         token = request.match_info["token"]
         byte_range = request.headers.get("Range", "")
         dav = request.path.startswith("/internal/webdav/")
+        variant = None
         if request.path.startswith("/internal/yandex/"):
             if token not in vega.yandex.streams:
                 return _error("Поток недоступен",404)
-            url,suffix = await vega.yandex.stream(token)
-            stream = podcasts.remote(url,byte_range)
-            content_type = "audio/flac" if suffix=="flac" else "audio/mpeg"
+            variant = await vega.yandex.stream(token)
+            stream = podcasts.remote(variant.url, byte_range)
+            content_type = {"flac":"audio/flac", "flac-mp4":"audio/mp4", "mp3":"audio/mpeg"}[variant.codec]
         elif dav:
             path = vega.webdav.streams.get(token)
             if not path:
@@ -817,14 +820,18 @@ def create_app(vega: VegaApp) -> web.Application:
         response = None
         try:
             async with stream as remote:
-                if not dav and remote.content_type not in (*podcasts.AUDIO, "application/octet-stream"):
+                if (not dav and remote.content_type not in (*podcasts.AUDIO, "application/octet-stream")
+                        and not (variant and variant.codec == "flac-mp4" and remote.content_type == "video/mp4")):
                     return _error("Ожидался аудиофайл", 502)
                 headers = {k: remote.headers[k] for k in ("Content-Length", "Content-Range", "Accept-Ranges")
                            if k in remote.headers}
                 headers["Content-Type"] = content_type
+                decoder = variant.decoder(remote.status, headers.get("Content-Range", "")) if variant else None
                 prefix = b""
                 if remote.status == 200 or headers.get("Content-Range", "").startswith("bytes 0-"):
                     prefix = await remote.content.readexactly(12)
+                    if decoder:
+                        prefix = decoder.update(prefix)
                     if not podcasts.audio_prefix(prefix) and not (dav and prefix.startswith(
                             (b"RIFF", b"RF64", b"FORM", b"wvpk", b"DSD ", b"FRM8", b"MAC "))):
                         return _error("Вместо аудиофайла получены другие данные", 502)
@@ -833,7 +840,9 @@ def create_app(vega: VegaApp) -> web.Application:
                 if request.method != "HEAD":
                     await response.write(prefix)
                     async for part in remote.content.iter_chunked(65536):
-                        await response.write(part)
+                        await response.write(decoder.update(part) if decoder else part)
+                    if decoder:
+                        await response.write(decoder.finalize())
                 await response.write_eof()
                 return response
         except (ClientError, OSError, EOFError, ValueError, RuntimeError):

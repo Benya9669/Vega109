@@ -80,7 +80,7 @@ function coverUrl(id, size = 500) {
 }
 
 function coverMarkup(id, size = 500, alt = "") {
-  const image = id ? `<img class="cover-image" src="${coverUrl(id, size)}" alt="${esc(alt)}" loading="lazy">` : "";
+  const image = id ? `<img class="cover-image" src="${coverUrl(id, size)}" alt="${esc(alt)}" loading="${size >= 700 ? "eager" : "lazy"}">` : "";
   return `${image}<span class="cover-placeholder" aria-hidden="true"></span>`;
 }
 
@@ -367,6 +367,7 @@ function applySnapshot(snapshot) {
     fetchQueue().catch(() => {});
   }
   renderChrome();
+  if ($("#player-details").open) renderPlayerDetails();
   if (App.view === "now" && !App.interacting) renderNow();
   if (App.view === "queue" && dragIndex === null) renderQueue();
   if (App.view === "settings") maybeRenderSettings();
@@ -532,12 +533,12 @@ function noticeFor(snapshot) {
     return { kind: "warn", title: "Звук выключен", text: "Нажмите на динамик, чтобы вернуть звук." };
   }
   if (has("playback_error")) {
-    return { kind: "alert", title: "Ошибка воспроизведения", text: snapshot.player.error || "Проверьте подключение к Nextcloud." };
+    return { kind: "alert", title: "Ошибка воспроизведения", text: snapshot.player.error || "Проверьте подключение к источнику." };
   }
   if (has("bluetooth_idle")) {
-    return { kind: "warn", title: "Телефон подключён, но не передаёт звук", text: "Включите музыку на телефоне или вернитесь к Nextcloud." };
+    return { kind: "warn", title: "Телефон подключён, но не передаёт звук", text: "Включите музыку на телефоне или вернитесь к медиатеке." };
   }
-  if (has("nextcloud_offline") && snapshot.source.active !== "bluetooth") {
+  if (has("nextcloud_offline") && snapshot.source.active === "nextcloud" && snapshot.player.track?.source === "nextcloud") {
     return { kind: "warn", title: "Nextcloud недоступен", text: moduleEnabled("bluetooth") ? "Bluetooth продолжает работать. Очередь и позиция сохранены." : "Очередь и позиция сохранены." };
   }
   if (has("queue_empty") && snapshot.source.active === "nextcloud") {
@@ -589,7 +590,7 @@ function renderNow() {
   const notice = external && !s.volume.muted ? null : noticeFor(s);
   const canPlay = canControlPlayback();
   const mode = external ? "" : s.source.mode || "auto";
-  const fileSource = active === "nextcloud" && (isFiles(track?.source) || track?.source==="podcast");
+  const fileSource = active === "nextcloud" && !!track?.source && track.source !== "nextcloud";
   const sourceText = fileSource ? libraryLabel(track.source) : sourceLabel(active);
   const btCodec = bluetoothCodecLabel(bt.codec);
   const sourcePill = `<span class="source-pill ${active !== "none" ? "live" : ""}">${icon(fileSource ? "library" : sourceIcon(active))}<span>${sourceText}</span></span>`;
@@ -633,7 +634,7 @@ function renderNow() {
   const eyebrow = external ? sourceLabel(active) : bluetoothControl
     ? (bt.streaming ? "Bluetooth-поток" : "Bluetooth")
     : track
-      ? (track.album ? "Сейчас играет" : "Nextcloud Music")
+      ? (track.album ? "Сейчас играет" : libraryLabel(track.source))
       : "Вега готова";
   const emptyMessage = !moduleEnabled("bluetooth") ? "Выберите трек в библиотеке или откройте «Эфир»." : s.nextcloud.configured
     ? "Выберите трек в библиотеке или подключите телефон по Bluetooth."
@@ -737,7 +738,7 @@ function renderNow() {
         </div>
         ${(track || bluetoothControl) ? `<div class="now-stats">
           <div class="now-stat"><small>Очередь</small><span>${s.queue_length} ${plural(s.queue_length, "трек", "трека", "треков")}</span></div>
-          <div class="now-stat"><small>Режим</small><span>${mode === "auto" ? "Авто" : mode === "nextcloud" ? "Nextcloud" : "Bluetooth"}</span></div>
+          <div class="now-stat"><small>Режим</small><span>${mode === "auto" ? "Авто" : mode === "nextcloud" ? "Медиатека" : "Bluetooth"}</span></div>
           <div class="now-stat" ${moduleEnabled("bluetooth")?"":"hidden"}><small>Bluetooth</small><span>${bt.connected ? (bt.streaming ? "передаёт" : "подключён") : "нет"}</span></div>
         </div>` : ""}
         </div>
@@ -758,7 +759,9 @@ function closeLyrics() {
   $(".lyric-lines").replaceChildren();
 }
 function lyricTrack(s) {
-  return s?.lyrics && s.source.active==="nextcloud" && !s.music?.active ? s.player.track : null;
+  const track = s?.player.track;
+  return s?.lyrics && s.source.active==="nextcloud" && !s.music?.active &&
+    !["yandex", "podcast"].includes(track?.source) ? track : null;
 }
 function tickLyrics() {
   const view=lyricView;
@@ -3055,6 +3058,7 @@ document.addEventListener("click", async (event) => {
         const track=button.hasAttribute("data-index")?App.lib.activeTracks[index]:App.snapshot.player.track;
         if (track) await api("/api/collection/favorite",{method:"POST",body:{track}});
         if (App.view==="library" && App.lib.source==="collection") await loadCollection();
+        if (button.closest("#player-details")) $("#player-details").close();
         toast("Избранное обновлено"); break;
       }
       case "meter-mode":
@@ -3088,18 +3092,11 @@ document.addEventListener("click", async (event) => {
           position:view.lines[index].ms/1000,expected:{id:view.id,source:view.source}}});
         break;
       }
-      case "player-info": {
-        const dialog=$("#player-details");
-        const s=App.snapshot;
-        dialog.innerHTML='<button data-action="close-info" class="button small">Закрыть</button><h2>Плеер</h2>'+
-          '<p>'+esc(currentDisplayTrack()?.title || "")+'</p><h3>Путь сигнала</h3>'+
-          (s.signal_details?'<ol class="signal-steps">'+s.signal_details.map(line=>'<li>'+esc(line)+'</li>').join("")+'</ol>':'<p>'+signalPath(s)+'</p>')+
-          '<p>'+esc(s.output.active?.description || "Подключите USB-ЦАП")+'</p>'+
-          signalButton(s.output)+(moduleEnabled("bluetooth")?'<p>'+esc(btStatus(s.bluetooth))+'</p>':'')+'<button class="button small" data-action="ambient">Заставка</button>'+
-          (lyricTrack(s)?'<button class="button small" data-action="lyrics">Текст песни</button>':'')+$(".now-hero .utility").outerHTML+
-          ($(".star")?'<button class="button" data-action="favorite">Изменить избранное</button>':'');
-        dialog.showModal(); break;
-      }
+      case "player-info":
+        renderPlayerDetails();
+        $("#player-details").showModal();
+        $("#player-details").scrollTop=0;
+        break;
       case "close-info": $("#player-details").close(); break;
       case "fullscreen":
         if (document.fullscreenElement) await document.exitFullscreen();
@@ -3189,6 +3186,7 @@ document.addEventListener("click", async (event) => {
       case "bt-connect":
       case "bt-disconnect":
       case "bt-forget":
+        if (button.closest("#player-details")) $("#player-details").close();
         try {
           await api("/api/bluetooth/action", {
             method: "POST",
@@ -3361,7 +3359,16 @@ document.addEventListener("load", (event) => {
 }, true);
 
 document.addEventListener("error", (event) => {
-  if (event.target.tagName === "IMG") event.target.hidden = true;
+  const image = event.target;
+  if (image.tagName !== "IMG") return;
+  image.hidden = true;
+  if (image.dataset.retried || !image.getAttribute("src")?.startsWith("/api/cover/ym-art-")) return;
+  image.dataset.retried = "1";
+  setTimeout(() => {
+    if (!image.isConnected) return;
+    image.hidden = false;
+    image.src = image.src;
+  }, 2500);
 }, true);
 
 let scrollTick = 0;
@@ -3858,3 +3865,43 @@ ymRoot.addEventListener("click",async e=>{
   } catch(err) {handleError(err);}
   finally {b.disabled=false;ym.busy=false;}
 });
+
+function renderPlayerDetails() {
+  const panel = $("#player-details"), s = App.snapshot, track = currentDisplayTrack();
+  const out = s.output, bt = s.bluetooth, paired = bt.connected_device;
+  // Do not reset focus, a pending signal check or the cover on every SSE tick.
+  const update = (selector, html) => {
+    const node = $(selector, panel);
+    if (node.rendered !== html) {
+      node.innerHTML = html;
+      node.rendered = html;
+    }
+  };
+  const action = (name, glyph, caption, attrs = "") =>
+    `<button class="button small" data-action="${name}" ${attrs}>${icon(glyph)}${caption}</button>`;
+  const canStar = s.source.active === "nextcloud" && track?.id && !s.music?.active;
+  update(".detail-song", `<span class="ym-cover">${coverMarkup(track?.cover_art, 120)}</span>
+    <div><strong>${esc(track?.title || sourceLabel(s.source.active))}</strong>
+    <small>${esc(track?.artist || track?.album || "")}</small></div>
+    ${canStar ? action("favorite", "heart", "", 'title="Избранное Vega" aria-label="Изменить избранное Vega"') : ""}`);
+  update(".detail-shortcuts", action("ambient", "display", "Заставка") +
+    (lyricTrack(s) ? action("lyrics", "queue", "Текст песни") : "") +
+    (s.music ? action("music-open", "radio", "Эфир") : ""));
+  const flow = s.signal_flow || (s.signal_details || []).map(title => ({title, icon:"inputs"}));
+  update(".detail-flow", flow.map(row => {
+    const conversion = row.icon === "change";
+    return `<div class="flow-row ${conversion ? "conversion" : ""}">
+      <span>${icon(conversion ? "refresh" : esc(row.icon))}</span>
+      <div><strong>${esc(row.title)}</strong>${row.detail ? `<div>${esc(row.detail)}</div>` : ""}
+      ${row.note ? `<small>${esc(row.note)}</small>` : ""}</div></div>`;
+  }).join("") || signalPath(s));
+  update(".detail-test", signalButton(out));
+  const remaining = Math.ceil((s.sleep_until - s.server_time) / 60);
+  update(".detail-tools", `<h3>${icon("clock")} Таймер сна ${remaining > 0 ? `· ${remaining} мин` : ""}</h3>
+    <div class="sleep-options">${[15,30,60,0].map(n => `<button class="button small" data-action="timer"
+      data-min="${n}">${n ? n+" мин" : "Выкл"}</button>`).join("")}</div>` +
+    (moduleEnabled("bluetooth") ? `<div class="detail-bt">${icon("bt")} Bluetooth · ${esc(btStatus(bt))}</div>` : "") +
+    (paired?.paired && moduleEnabled("bluetooth") ? action("bt-reconnect","bt","Переподключить Bluetooth",
+      `data-address="${esc(paired.address)}"`) : "") +
+    (out.active ? action("repair-output", "refresh", "Восстановить звук") : ""));
+}
