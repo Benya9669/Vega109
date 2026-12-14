@@ -271,3 +271,37 @@ def test_reconnected_dac_must_accept_gain_before_unmute(tmp_path, gain, mute, re
         assert audio.route_ready is ready
         assert audio.runner.run.await_args.args[0] == ["wpctl","set-mute","7","1" if gain else "0"]
     asyncio.run(run())
+
+def test_a2dp_wrong_output_requires_two_graphs_and_repairs_without_disconnect(tmp_path):
+    async def run():
+        app = VegaApp(AppConfig(str(tmp_path), str(tmp_path / "cache"), "."))
+        app.active_dac = UsbDac("dac", 7, "usb", "DAC", state="running")
+        app.audio.route_ready = True
+        app.state.settings["bt_recovery"] = True
+        app.bluetooth.devices = [{"address":"phone","paired":True,"trusted":True,"connected":True}]
+        app.bluetooth.transport_active = True
+        app.audio.bluetooth_nodes = {22: ("1","running")}
+        def node(i, role):
+            return {"id":i,"type":"PipeWire:Interface:Node","info":{"props":{"media.class":role}}}
+        link = {"state":"active","input-node-id":8,"output-node-id":22}
+        app.audio._graph_payload = [node(7,"Audio/Sink"),node(8,"Audio/Sink"),node(22,"Stream/Output/Audio"),
+                                    {"type":"PipeWire:Interface:Link","info":link}]
+        app.audio._graph_at = time.monotonic()-13
+        app._repair_bt_output = AsyncMock()
+        snap = app.bluetooth.snapshot()
+        app._check_bluetooth(snap,"bluetooth")
+        app.link_watchdog.missing_since = time.monotonic()-13
+        app._check_bluetooth(snap,"bluetooth")
+        assert not app._bt_fault
+        app.audio._graph_at = time.monotonic()
+        app._check_bluetooth(snap,"bluetooth")
+        assert app.watchdog.last_state == "wrong_output"
+        await app._bt_recovery_task
+        app._repair_bt_output.assert_awaited_once()
+        app.audio.eq_active, app.audio.eq_node_id = True,8
+        app._check_bluetooth(snap,"bluetooth")
+        assert not app._bt_fault and app.bluetooth_snapshot()["output_link"] == "linked"
+        app.audio._graph_at -= 25
+        assert app.bluetooth_snapshot()["output_link"] == "unknown"
+        await app.state.close()
+    asyncio.run(run())

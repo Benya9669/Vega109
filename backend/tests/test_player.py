@@ -303,3 +303,21 @@ def test_episode_bookmarks_survive_replacement_restart_and_end(tmp_path):
         assert not state.player["podcast_positions"]
         await state.close()
     asyncio.run(run())
+
+def test_gapless_wrap_only_for_repeat_all(tmp_path):
+    async def run():
+        state = StateStore(tmp_path)
+        state.load()
+        state.settings["hifi"]["gapless"] = True
+        state.settings["replaygain"] = "off"
+        engine = make_engine(state,tmp_path)
+        engine.queue = [track(1),track(2)]
+        engine.index, engine.loaded = 1, True
+        assert engine._candidate() is None
+        state.player["repeat"] = "all"
+        assert engine._candidate() is engine.queue[0]
+        engine._queued = (engine.queue[0],"http://127.0.0.1/stream/a",11)
+        await engine._handle_end_file({"reason":"eof","playlist_entry_id":11})
+        assert engine.index == 0 and not engine.snapshot()["prefetched"]
+        await state.close()
+    asyncio.run(run())

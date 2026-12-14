@@ -218,7 +218,13 @@ def backup(files: dict, target: str) -> None:
             mode = path.stat().st_mode & 0o777
             replace_file(path,saved/str(index),0o600)
         records.append([str(path),mode])
-    atomic(JOURNAL,{"saved":saved.name,"target":target,"records":records})
+    # Retain a root-only manifest so the next release can restore a verified trial.
+    txn = {"saved":saved.name,"target":target,"records":records}
+    if MARKER in files:
+        txn["previous"] = code_version(MARKER)
+        version(txn["previous"])
+    atomic(saved/"manifest.json",txn)
+    atomic(JOURNAL,txn)
 
 
 def reload_services() -> None:

@@ -36,7 +36,8 @@ def pcm_position(card: str | None, root: Path = Path("/proc/asound")) -> int | N
     if not card or not re.fullmatch(r"[0-9]+", str(card)):
         return None
     try:
-        files = list((root / f"card{card}").glob("pcm*p/sub*/status"))
+        files = [path for path in (root / f"card{card}").glob("pcm*p/sub*/status")
+                 if re.search(r"^state:\s*RUNNING\s*$", path.read_text(encoding="ascii"), re.M)]
         if len(files) != 1:
             return None
         text = files[0].read_text(encoding="ascii")
@@ -92,6 +93,20 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
     elif active == "bluetooth":
         lines.append("Bluetooth · " + (bt.get("codec") or "кодек неизвестен"))
         lines.append("A2DP · " + ("поток активен" if bt.get("transport_active") else "ожидание"))
+        if bt.get("output_link") == "linked":
+            lines.append("PipeWire · связь с выбранным выходом активна")
+        issue = {"wrong_output":"Поток направлен на другой выход", "missing":"В PipeWire пропал поток телефона",
+                 "pcm_stalled":"Остановился счётчик USB-ЦАП", "output_stalled":"Выход PipeWire приостановлен",
+                 "recovering":"Восстанавливаем Bluetooth"}.get(bt.get("health"))
+        if issue:
+            lines.append(issue + (". Проверьте маршрут в диагностике." if not bt.get("auto_reconnect") else ""))
+        if bt.get("pcm_state") == "moving":
+            lines.append("ALSA · счётчик воспроизведения движется")
+        policy = bt.get("codec_policy", "auto")
+        if policy != "auto" and policy not in bt.get("codec_options", []):
+            lines.append("Для выбранного кодека не найден локальный декодер")
+        elif policy != "auto" and bt.get("codec") and bt["codec"].lower().replace(" ", "_") != policy:
+            lines.append("Согласован другой кодек. Проверьте поддержку на телефоне и переподключитесь.")
     elif track and active == "nextcloud":
         audio = player["audio_info"]
         rate = audio.get("sample_rate")
@@ -114,6 +129,8 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
             sent_rate = pcm["output"]["rate"]
             if pcm.get("decoder") and pcm["decoder"]["rate"] != sent_rate:
                 lines.append("mpv меняет частоту дискретизации")
+        if cfg.get("gapless"):
+            lines.append("Gapless · " + ("следующий трек подготовлен" if player.get("prefetched") else "без предзагрузки"))
         lines.append("mpv · ReplayGain " + ("выкл" if cfg["mode"]=="direct" or replaygain=="off" else replaygain))
     else:
         lines.append("Ожидание источника")
@@ -137,6 +154,11 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
     elif rate and fmt.get("actual_rate") and player["playing"] and rate != fmt["actual_rate"]:
         lines.append("Частоты файла и выхода различаются")
     if cfg["mode"]=="direct":
+        if rate and not music and active == "nextcloud" and player["playing"]:
+            if vol["muted"] or vol.get("effective", vol["percent"]) != 100:
+                lines.append("Побитовая передача невозможна при изменении громкости")
+            elif sent_rate and rate == sent_rate == fmt.get("actual_rate"):
+                lines.append("Частоты файла, выхода mpv и ЦАП совпадают")
         lines.append("Побитовое совпадение не проверено")
     return lines
 

@@ -132,6 +132,7 @@ class PlaybackEngine:
             "repeat": self.repeat,
             "shuffle": self.shuffle,
             "loaded": self.loaded,
+            "prefetched": self._queued is not None,
             "retrying": bool(self.retry_at),
             "cache_seconds": getattr(self.mpv, "cache_seconds", 60),
             "error": self.last_error,
@@ -230,11 +231,12 @@ class PlaybackEngine:
     def _candidate(self) -> Track | None:
         cfg = self.state.settings.get("hifi", {})
         if (not cfg.get("gapless") or self.shuffle or self.repeat == "one"
-                or self.index + 1 >= len(self.queue) or not self.loaded
+                or not self.current or not self.loaded
+                or (self.index + 1 >= len(self.queue) and (self.repeat != "all" or len(self.queue) < 2))
                 or (self.state.settings.get("replaygain", "off") != "off"
                     and cfg.get("mode") != "direct")):
             return None
-        following = self.queue[self.index + 1]
+        following = self.queue[(self.index + 1) % len(self.queue)]
         # A podcast must seek before unpausing. Gapless handoff starts at zero.
         if following.source == "podcast" or (self.current and self.current.source == "podcast"):
             return None
@@ -322,7 +324,7 @@ class PlaybackEngine:
                 and self._candidate() is self._queued[0]):
             track, url, _ = self._queued
             self._queued = None
-            self.index += 1
+            self.index = (self.index + 1) % len(self.queue)
             if self.before_play:
                 await self.before_play(track.source)
             self.position, self.duration = 0.0, track.duration

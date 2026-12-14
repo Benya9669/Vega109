@@ -30,6 +30,8 @@ def test_pcm_stall_needs_fresh_graph_and_same_device(monkeypatch, tmp_path):
     assert pcm_position("../2",tmp_path) is None
     another = tmp_path / "card2/pcm1p/sub0/status"
     another.parent.mkdir(parents=True)
+    another.write_text("closed\n")
+    assert pcm_position("2", tmp_path)==123
     another.write_text(status.read_text())
     assert pcm_position("2", tmp_path) is None
     pos = 123

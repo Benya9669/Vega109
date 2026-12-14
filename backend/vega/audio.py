@@ -83,6 +83,36 @@ def _parse_sink_inputs(output: str) -> list[dict]:
     return result
 
 
+def bluetooth_link(payload: object, nodes: dict, target: int | None) -> str:
+    """Only diagnose a single running A2DP playback stream and known sinks."""
+    running = [n for n, (_, state) in nodes.items() if state == "running"]
+    if len(running) != 1 or not target or not isinstance(payload, list):
+        return "unknown"
+    sinks, destinations = set(), set()
+    playback = False
+    for obj in payload:
+        if not isinstance(obj, dict) or not isinstance(obj.get("info"), dict):
+            continue
+        info = obj["info"]
+        if obj.get("type") == "PipeWire:Interface:Link":
+            if (info.get("output-node-id") == running[0] and info.get("state") == "active"
+                    and type(info.get("input-node-id")) is int):
+                destinations.add(info["input-node-id"])
+        elif (obj.get("type") == "PipeWire:Interface:Node" and type(obj.get("id")) is int
+              and isinstance(info.get("props"), dict)):
+            role = info["props"].get("media.class")
+            if role == "Audio/Sink":
+                sinks.add(obj["id"])
+            if obj["id"] == running[0] and role == "Stream/Output/Audio":
+                playback = True
+    if not playback or target not in sinks:
+        return "unknown"
+    if target in destinations:
+        return "linked"
+    # Filters, monitor nodes and incomplete snapshots are not evidence of a fault.
+    return "diverted" if destinations and destinations <= sinks else "unknown"
+
+
 def _parse_bluez_nodes(payload: object) -> dict[int, tuple[str, str]]:
     """Incoming audio nodes keyed by current ID, with object serial and state."""
     nodes = {}
@@ -203,6 +233,7 @@ class PipeWireAudio:
         self._last_raw: object = None
         self._graph_payload: object = None
         self._graph_at = 0.0
+        self._link_cache = (None, "unknown")
         self.bluetooth_codec: Optional[str] = None
         self.bluetooth_nodes: dict[int, tuple[str, str]] = {}
         self._last_notify = 0.0
@@ -385,12 +416,12 @@ class PipeWireAudio:
             try:
                 while True:
                     try:
-                        line = await asyncio.wait_for(proc.stdout.readline(), timeout=15.0)
+                        chunk = await asyncio.wait_for(proc.stdout.read(65536), timeout=15.0)
                     except asyncio.TimeoutError:
                         if self._refresh_cb:
                             await self._refresh_cb()
                         continue
-                    if not line:
+                    if not chunk:
                         break
                     pending = True
                     saw_data = True
@@ -400,7 +431,7 @@ class PipeWireAudio:
                     deadline = time.monotonic() + 0.5
                     while time.monotonic() < deadline:
                         try:
-                            if not await asyncio.wait_for(proc.stdout.readline(), timeout=0.05):
+                            if not await asyncio.wait_for(proc.stdout.read(65536), timeout=0.05):
                                 break
                         except asyncio.TimeoutError:
                             break
@@ -914,6 +945,15 @@ class PipeWireAudio:
     @property
     def graph_time(self) -> float:
         return self._graph_at if isinstance(self._graph_payload, list) else 0.0
+
+    def output_link(self, dac: UsbDac | None, now: float) -> str:
+        if not dac or not self.graph_time or now - self.graph_time > 20:
+            return "unknown"
+        target = self.eq_node_id if self.eq_active else dac.node_id
+        key = (self.graph_time, target)
+        if self._link_cache[0] != key:
+            self._link_cache = (key, bluetooth_link(self._graph_payload, self.bluetooth_nodes, target))
+        return self._link_cache[1]
 
     @property
     def bluetooth_running(self) -> bool:

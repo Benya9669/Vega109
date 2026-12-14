@@ -186,6 +186,7 @@ class VegaApp:
         self._mpv_retry = 0.0
         self.watchdog = BluetoothWatchdog()
         self.output_watchdog = BluetoothWatchdog()
+        self.link_watchdog = BluetoothWatchdog()
         self._bt_observed_route: tuple | None = None
         self.pcm_watchdog = PcmWatchdog()
         self.service_states: dict[str, str] = {}
@@ -1453,6 +1454,7 @@ class VegaApp:
         route = self._bt_watch_route(snap, active)
         if self._bt_observed_route is not None and route != self._bt_observed_route:
             self.watchdog.missing_since = self.output_watchdog.missing_since = None
+            self.link_watchdog.missing_since = None
             self.pcm_watchdog = PcmWatchdog()
         self._bt_observed_route = route
         eligible = route is not None
@@ -1466,9 +1468,12 @@ class VegaApp:
         )
         check_pcm = eligible and self.audio.bluetooth_running and not inactive
         frozen = self.pcm_watchdog.observe(self.active_dac if check_pcm else None, now, self.audio.graph_time)
-        self._bt_fault = stalled or missing or frozen
+        diverted = self.link_watchdog.observe(
+            eligible=eligible and self.audio.output_link(self.active_dac, now) == "diverted",
+            running=False, graph_at=self.audio.graph_time, now=now)
+        self._bt_fault = stalled or missing or frozen or diverted
         busy = self._bt_recovery_task and not self._bt_recovery_task.done()
-        status = ("recovering" if busy else "pcm_stalled" if frozen else "output_stalled" if stalled else "missing" if self._bt_fault else
+        status = ("recovering" if busy else "wrong_output" if diverted else "pcm_stalled" if frozen else "output_stalled" if stalled else "missing" if self._bt_fault else
                   "offline" if not connected else "running" if self.audio.bluetooth_running else
                   "active" if snap["transport_active"] else "idle")
         self.watchdog.record(status, self.audio.bluetooth_codec)
@@ -1488,7 +1493,7 @@ class VegaApp:
                 and len(connected) == 1 and connected[0].get("paired") and connected[0].get("trusted")
                 and now - self.watchdog.last_attempt >= 180):
             self.watchdog.last_attempt = now
-            if stalled or frozen:
+            if stalled or frozen or diverted:
                 self._bt_recovery_task = asyncio.create_task(self._repair_bt_output(self._bt_user_revision))
                 return
             self._bt_recovery_task = asyncio.create_task(
@@ -1525,6 +1530,8 @@ class VegaApp:
         snapshot.update({
             "enabled": self.config.enabled("bluetooth"),
             "node_running": self.audio.bluetooth_running,
+            "output_link": self.audio.output_link(self.active_dac, time.monotonic()),
+            "pcm_state": self.pcm_watchdog.state,
             "health": self.watchdog.last_state, "fault": self._bt_fault,
             "auto_reconnect": self.state.settings["bt_recovery"],
             "startup": self.state.settings["bt_startup"],
