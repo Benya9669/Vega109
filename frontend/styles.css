@@ -1384,3 +1384,9 @@ input,select { accent-color:var(--amber); }
 #manage-dialog .manage-apply { position:sticky; bottom:-1px; background:#1b2225; padding:8px 0; }
 #manage-dialog .manage-apply .button { width:100%; }
 #manage-dialog [role=status] { color:#ffd89f; }
+
+#manage-dialog .module-job { padding:12px; background:#142c2b; color:#a0f4e3; border-left:3px solid #90e6d9; margin:12px 0; line-height:1.45; }
+#manage-dialog .module-line > span { min-width:0; overflow-wrap:anywhere; }
+#manage-dialog .module-line .button { flex:none; }
+#manage-dialog .module-plan :is(.button,.field) { width:100%; margin-top:12px; }
+#manage-dialog .module-plan ul { padding-left:20px; font-size:14px; line-height:1.55; overflow-wrap:anywhere; }

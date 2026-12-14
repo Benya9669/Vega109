@@ -174,6 +174,9 @@ def create_app(vega: VegaApp) -> web.Application:
         elif request.path.startswith("/api/") and request.path not in PUBLIC_API:
             if not vega.auth.validate(_session_cookie(request)):
                 return _error("Требуется вход", 401, code="auth")
+        if (request.method == "POST" and request.path in ("/api/modules","/api/update","/api/preferences")
+                and (features.installation() or {}).get("busy")):
+            raise ApiError("Дождитесь окончания установки модуля", 409)
         for name, prefixes in module_routes.items():
             if request.path.startswith(prefixes) and not vega.config.enabled(name):
                 return _error(f"{features.LABELS[name]} отключён в разделе «Модули»", 409)
@@ -870,7 +873,13 @@ def create_app(vega: VegaApp) -> web.Application:
             return _json({"version": __version__, "ready": vega.ready})
         return _json({"ok": True, "version": __version__})
 
+    update_lock = asyncio.Lock()
+
     def require_idle():
+        job = upgrade.status()["job"] or {}
+        if (update_lock.locked() or (features.installation() or {}).get("busy") or
+                (job.get("stage") in ("pending","download","verify","trial") and time.time()-job["time"] < 300)):
+            raise ApiError("Дождитесь завершения текущей операции", 409)
         if vega.player.playing or vega.inputs.kind or vega._bt_streaming or vega._testing:
             raise ApiError("Остановите воспроизведение перед изменением системы",409)
         if vega._index_task and not vega._index_task.done():
@@ -881,10 +890,22 @@ def create_app(vega: VegaApp) -> web.Application:
             return _json(features.catalogue(vega))
         data = await _body(request)
         action = data.get("action")
-        if action not in ("modules","reboot","poweroff","restart"):
+        if action not in ("modules","reboot","poweroff","restart","plan","install"):
             raise ApiError("Неизвестная команда")
+        if action in ("plan","install"):
+            module = data.get("module")
+            if not isinstance(module,str) or not features.installable(module,vega.config):
+                raise ApiError("Модуль недоступен для установки. Проверьте список модулей.",409)
+            if action == "plan":
+                try:
+                    result = await features.control({"action":"plan","module":module})
+                except ValueError as exc:
+                    raise ApiError(str(exc),409) from exc
+                return _json({**result,"note":features.install_note(module)})
+            if not isinstance(data.get("ticket"),str) or not re.fullmatch("[0-9a-f]{64}",data["ticket"]):
+                raise ApiError("Сначала откройте план установки",409)
         require_idle()
-        if action in ("reboot","poweroff"):
+        if action in ("reboot","poweroff","install"):
             ip = request.remote or "unknown"
             if not vega.auth.login_allowed(ip):
                 raise ApiError("Подождите минуту",429)
@@ -893,6 +914,8 @@ def create_app(vega: VegaApp) -> web.Application:
                 raise ApiError("Подтвердите пароль Vega",403)
             vega.auth.note_success(ip)
         payload = {"action":action}
+        if action == "install":
+            payload.update(module=module,ticket=data["ticket"])
         if action == "modules":
             changes = data.get("changes")
             if (not isinstance(changes,dict) or not changes or
@@ -904,6 +927,10 @@ def create_app(vega: VegaApp) -> web.Application:
         if vega.state.unsaved:
             raise ApiError("Не удалось сохранить состояние и очередь. Проверьте накопитель.", 503)
         try:
+            if action == "install":
+                require_idle()
+                async with update_lock:
+                    return _json(await features.control(payload),202)
             return _json(await features.control(payload))
         except ValueError as exc:
             raise ApiError(str(exc),409) from exc
@@ -941,7 +968,6 @@ def create_app(vega: VegaApp) -> web.Application:
     app.router.add_post("/api/modules", module_settings)
     app.router.add_get("/api/preferences", preferences)
     app.router.add_post("/api/preferences", preferences)
-    update_lock = asyncio.Lock()
     async def apply_upgrade(request: web.Request) -> web.Response:
         if request.method == "GET":
             return _json(upgrade.status())

@@ -1,6 +1,6 @@
 "use strict";
 // The allowlist deliberately excludes API responses, streams and artwork.
-const cacheName = "vega-shell-1.0.0-rc18";
+const cacheName = "vega-shell-1.0.0-rc18-modules";
 const assets = ["/", "/app.js", "/styles.css", "/manifest.webmanifest",
   "/fonts/arimo-400.ttf", "/fonts/arimo-700.ttf", "/fonts/gelasio-700.ttf",
   "/icon.svg", "/icon-192.png", "/icon-512.png"];

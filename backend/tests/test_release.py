@@ -271,3 +271,18 @@ def test_encoder_complete_cycle_and_contact_bounce():
         (1,True),(1,False),(1,True),(2,True),(1,False),(2,False))] == [0,0,0,0,0,1]
     assert sum(encoder.turn(pin,high) for pin,high in (
         (2,True),(1,True),(2,False),(1,False))) == -1
+
+
+def test_add_module_plans_are_fixed(native_bash):
+    for key, expected in {
+        "bluetooth":"bluez", "smb":"cifs-utils", "airplay":"shairport-sync", "dlna":"gmediarender",
+        "mdns":"avahi-daemon", "ldac":"binutils", "mqtt":"python3-paho-mqtt", "panel":"python3-libgpiod",
+        "oled":"acl", "spotify":"librespot",
+    }.items():
+        result = subprocess.run([native_bash, "packaging/add-module.sh","plan",key],cwd=ROOT,
+                                text=True,capture_output=True,check=True)
+        assert expected in result.stdout.splitlines()
+        assert "mpv" not in result.stdout
+    for key in ["all","core","mqtt,dlna","--help","qobuz","../",""]:
+        result = subprocess.run([native_bash,"packaging/add-module.sh","plan",key],cwd=ROOT)
+        assert result.returncode == 2

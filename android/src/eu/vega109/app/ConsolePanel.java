@@ -264,7 +264,71 @@ final class ConsolePanel {
             },a::notifyError)).show();
     }
 
+    private void pollInstall(TextView status) {
+        status.postDelayed(()->{
+            if(!status.isAttachedToWindow()) return;
+            a.get("/api/modules",data->{
+                if(!status.isAttachedToWindow()) return;
+                JSONObject job=object(data,"job");
+                if(job.optBoolean("busy")) {
+                    status.setText(job.optString("message"));
+                    pollInstall(status);
+                } else {
+                    dialog.dismiss();
+                    begin("Модули");
+                    modules(data);
+                    show();
+                }
+            },message->{
+                if(!status.isAttachedToWindow()) return;
+                status.setText("Ждём подключения к Vega…");
+                pollInstall(status);
+            });
+        },3000);
+    }
+
+    private void installPlan(String id,String title) {
+        AlertDialog owner=dialog;
+        a.post("/api/modules",json("action","plan","module",id),plan->{
+            if(!owner.isShowing() || a.isFinishing()) return;
+            owner.dismiss();
+            begin(title);
+            note(plan.optString("note"));
+            section("Пакеты APT");
+            JSONArray packages=plan.optJSONArray("packages");
+            if(packages!=null) for(int i=0;i<packages.length();i++) note("• "+packages.optString(i));
+            note("APT добавит также необходимые зависимости. Потребуется интернет. Остановите музыку. После установки Vega перезапустится.");
+            EditText password=field("Пароль Vega","");
+            password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            password.setSaveEnabled(false);
+            Button install=key("Установить и включить",()->{});
+            install.setOnClickListener(v->{
+                if(password.length()==0) { password.setError("Введите пароль Vega"); return; }
+                install.setEnabled(false);
+                JSONObject request=json("action","install","module",id,"ticket",plan.optString("ticket"),
+                        "password",password.getText().toString());
+                password.setText("");
+                a.post("/api/modules",request,r->{
+                    if(!install.isAttachedToWindow()) return;
+                    dialog.dismiss();
+                    manage("Модули");
+                },error->{ install.setEnabled(true); a.notifyError(error); });
+            });
+            key("Отмена",()->{ dialog.dismiss(); manage("Модули"); });
+            show();
+        },a::notifyError);
+    }
+
     private void modules(JSONObject data) {
+        JSONObject job=object(data,"job");
+        boolean busy=job.optBoolean("busy");
+        if(job.has("message")) {
+            TextView status=a.text(job.optString("message"),14,true);
+            status.setTextColor(BLUE);
+            status.setPadding(0,a.dp(12),0,a.dp(12));
+            box.addView(status);
+            if(busy) pollInstall(status);
+        }
         boolean managed=data.optBoolean("managed");
         note(managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате.");
         JSONArray list=data.optJSONArray("items");
@@ -288,10 +352,21 @@ final class ConsolePanel {
             detail.setTextColor(MUTED);
             caption.addView(detail);
             row.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
+            if(item.optBoolean("installable")) {
+                Button add=RemoteChrome.small(a,a.button("Установить",()->{
+                    if(changes.length()!=0) { a.notifyError("Сначала примените или отмените изменения переключателей"); return; }
+                    installPlan(id,item.optString("title"));
+                }));
+                add.setContentDescription("Установить "+item.optString("title"));
+                add.setEnabled(!busy);
+                row.addView(add,-2,a.dp(42));
+                box.addView(row);
+                continue;
+            }
             Switch toggle=new Switch(a);
             toggle.setContentDescription(item.optString("title"));
             toggle.setChecked(enabled);
-            toggle.setEnabled(managed && installed && !item.optBoolean("locked"));
+            toggle.setEnabled(!busy && managed && installed && !item.optBoolean("locked"));
             row.addView(toggle);
             row.setOnClickListener(v->{ if(toggle.isEnabled()) toggle.toggle(); });
             box.addView(row);
@@ -301,7 +376,7 @@ final class ConsolePanel {
                 else try { changes.put(id,on); } catch(org.json.JSONException e) { a.notifyError("Проверьте модуль"); }
             });
         }
-        if(managed) key("Применить и перезапустить",()->{
+        if(managed && !busy) key("Применить и перезапустить",()->{
             if(changes.length()==0) { a.notifyError("Выберите изменения"); return; }
             confirm("Сохранить выбор и перезапустить Vega?","/api/modules",
                     json("action","modules","changes",changes,"previous",data.optJSONArray("disabled")));

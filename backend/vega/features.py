@@ -20,6 +20,67 @@ FUTURE = {"yandex":("Яндекс Музыка","Интеграция пока �
           "tidal":("TIDAL","Нет интеграции TIDAL Connect")}
 
 
+KIT = Path("/opt/vega/modules/packaging/add-module.sh")
+JOB = Path("/run/vega-module-job.json")
+INSTALLABLE = (set(LABELS) - CORE) | {"spotify"}
+STAGES = {
+    "pending":"Подготовка установки",
+    "refresh":"Обновление списка пакетов APT",
+    "packages":"Загрузка и установка зависимостей",
+    "setup":"Проверка компонентов и настройка служб",
+    "restart":"Перезапуск Vega и проверка запуска",
+}
+FAILURES = {
+    "pending":"Не удалось начать установку. Проверьте состав модулей.",
+    "refresh":"Не удалось обновить APT. Проверьте интернет и доступность репозиториев.",
+    "packages":"APT не смог установить пакеты. Проверьте место, репозитории и занятость APT.",
+    "setup":"Не удалось настроить службы. Проверьте совместимость оборудования.",
+    "restart":"Не удалось подтвердить запуск Vega. Проверьте список модулей.",
+}
+
+
+def installation() -> dict | None:
+    try:
+        job = json.loads(JOB.read_text())
+        key, stage = job["module"], job["stage"]
+        if key not in INSTALLABLE or not isinstance(stage, str):
+            return None
+    except (OSError,ValueError,TypeError,KeyError):
+        return None
+    if stage == "done":
+        text = "Модуль установлен"
+    elif stage.startswith("failed-"):
+        text = FAILURES.get(stage[7:], "Ошибка установки")
+        if key == "spotify" and stage == "failed-packages":
+            text += " Для Spotify нужен librespot в настроенных репозиториях."
+    elif stage in STAGES:
+        text = STAGES[stage]
+    else:
+        return None
+    return {"module":key,"stage":stage,"busy":stage in STAGES,"message":LABELS[key]+" · "+text}
+
+
+def installable(key: str, cfg) -> bool:
+    return (key in INSTALLABLE and not cfg.installed(key) and KIT.is_file() and SOCKET.is_socket()
+            and (key != "ldac" or cfg.enabled("bluetooth"))
+            and not (key == "airplay" and Path("/etc/vega/keep-system-airplay").exists()))
+
+
+def install_note(key: str) -> str:
+    return {
+        "airplay":"Отдельная служба Shairport Sync будет отключена. Vega запустит приёмник по запросу.",
+        "dlna":"Отдельная служба GMediaRender будет отключена. Vega запустит приёмник по запросу.",
+        "bluetooth":"Vega настроит BlueZ и WirePlumber и отключит BlueALSA. Соединения Bluetooth прервутся.",
+        "ldac":"Vega проверит локальный декодер LDAC 1.6.9 и перезапустит WirePlumber.",
+        "spotify":"Нужен librespot в репозиториях платы. Отдельная служба librespot будет отключена.",
+        "mdns":"Vega включит Avahi и объявит плеер в локальной сети.",
+        "smb":"Vega добавит службу подключения NAS только для чтения.",
+        "oled":"После установки потребуется настроить шину и адрес дисплея.",
+        "panel":"После установки потребуются настройка GPIO и ключ пульта.",
+        "mqtt":"После установки потребуются адрес брокера и ключ пульта.",
+    }[key]
+
+
 def catalogue(app) -> dict:
     cfg = app.config
     rows = []
@@ -37,13 +98,18 @@ def catalogue(app) -> dict:
         group = ("Медиатека" if key in {"nextcloud","smb","usb","webdav","radio","podcast"} else
                  "Приём звука" if key in {"bluetooth","ldac","airplay","dlna","spotify"} else
                  "Оборудование и сеть")
-        rows.append({"id": key, "title": title, "installed": installed,
+        available = installable(key, cfg)
+        if key == "airplay" and not installed and Path("/etc/vega/keep-system-airplay").exists():
+            reason = "Сохранён отдельный системный AirPlay"
+        if available:
+            reason = "Нужен пакет librespot в APT" if key == "spotify" else ""
+        rows.append({"id": key, "title": title, "installed": installed, "installable":available,
                      "enabled": cfg.enabled(key), "group": group, "locked": key == "ldac" and bool(reason),
-                     "reason": reason or ("" if installed else "Установите через TUI")})
+                     "reason": reason or ("" if installed or available else "Установите через TUI")})
     rows.extend({"id": key, "title": title, "installed": False, "enabled": False,
                  "reason": reason, "pending": True, "group": "В разработке"} for key,(title,reason) in FUTURE.items())
     return {"items": rows, "managed": SOCKET.is_socket(), "disabled": sorted(cfg.disabled),
-            "power": Path("/etc/vega/allow-power").is_file()}
+            "power": Path("/etc/vega/allow-power").is_file(), "job":installation()}
 
 
 async def control(payload: dict) -> dict:

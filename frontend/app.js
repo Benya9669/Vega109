@@ -1931,7 +1931,7 @@ async function manage(panel) {
   const data=await api(updates?"/api/update":"/api/modules");
   const title={modules:"Модули",updates:"Обновления",system:"Система и копии"}[panel];
   const key=(op,label,disabled=false)=>`<button class="button" data-manage="${op}" ${disabled?"disabled":""}>${esc(label)}</button>`;
-  let body="",latest="";
+  let body="",latest="",plan=null;
   if (updates) {
     const stages={pending:"В очереди",download:"Загрузка",verify:"Проверка подписи",trial:"Проверка запуска",installed:"Установлено",failed:"Ошибка обновления",rollback:"Возврат к предыдущей версии"};
     body=`<p>Установлена Vega ${esc(data.current)}</p>
@@ -1942,13 +1942,18 @@ async function manage(panel) {
       ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}`;
   } else if (panel==="modules") {
     body=`<p>${data.managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате."}</p>`;
+    if(data.job) body='<div class="module-job" aria-live="polite">'+esc(data.job.message)+'</div>'+body;
     for (const group of new Set(data.items.map(x=>x.group))) {
       const rows=data.items.filter(x=>x.group===group);
       body+=`<h3 class="eyebrow">${esc(group)}</h3>`+rows.map(x=>{
         const state=x.pending?"Недоступен":!x.installed?"Не установлен":x.enabled?"Включён":"Выключен";
-        return `<label class="module-line"><span>${esc(x.title)}<small>${esc([state,x.reason].filter(Boolean).join(" · "))}</small></span>
+        const label=`<span>${esc(x.title)}<small>${esc([state,x.reason].filter(Boolean).join(" · "))}</small></span>`;
+        if(x.installable) return `<div class="module-line">${label}
+          <button class="button small" data-manage="plan" data-id="${esc(x.id)}" aria-label="Установить ${esc(x.title)}"
+            ${data.job?.busy?"disabled":""}>Установить</button></div>`;
+        return `<label class="module-line">${label}
           <input type="checkbox" role="switch" data-module="${esc(x.id)}" ${x.enabled?"checked":""}
-          ${!data.managed||!x.installed||x.locked?"disabled":""}></label>`;
+          ${data.job?.busy||!data.managed||!x.installed||x.locked?"disabled":""}></label>`;
       }).join("");
     }
     body+='<div class="manage-apply">'+key("save","Применить и перезапустить",true)+'</div>';
@@ -1964,7 +1969,7 @@ async function manage(panel) {
   const message=d.querySelector("[role=status]");
   const changes=()=>Object.fromEntries([...d.querySelectorAll("[data-module]:enabled")].filter(el=>el.checked!==el.defaultChecked).map(el=>[el.dataset.module,el.checked]));
   d.onchange=event=>{
-    if(panel==="modules") {
+    if(panel==="modules" && event.target.matches("[data-module]")) {
       const field=event.target;
       const status=field.closest("label").querySelector("small");
       status.dataset.saved ??= status.textContent;
@@ -1983,6 +1988,34 @@ async function manage(panel) {
     message.textContent="";
     try {
       if(op==="refresh") return await manage(panel);
+      if(op==="plan") {
+        if(Object.keys(changes()).length) throw new Error("Сначала примените или отмените изменения переключателей.");
+        const module=button.dataset.id;
+        plan=await api("/api/modules",{method:"POST",body:{action:"plan",module}});
+        if(!button.isConnected||!d.open) return;
+        const name=data.items.find(x=>x.id===module).title;
+        const content=document.createElement("section");
+        content.className="module-plan";
+        content.innerHTML=`<h3>${esc(name)}</h3><p>${esc(plan.note)}</p>
+          <h3 class="eyebrow">Пакеты APT</h3><ul>${plan.packages.map(p=>"<li>"+esc(p)+"</li>").join("")}</ul>
+          <p>APT добавит также необходимые зависимости. Потребуется интернет. Остановите музыку. После установки Vega перезапустится.</p>
+          <label class="field">Пароль Vega<input id="install-password" type="password" autocomplete="current-password"></label>
+          ${key("add","Установить и включить")}${key("refresh","Отмена")}`;
+        d.replaceChildren(d.querySelector(".card-head"),content,message);
+        d.scrollTop=0;
+        return;
+      }
+      if(op==="add" && plan) {
+        const input=$("#install-password");
+        const password=input.value;
+        input.value="";
+        if(!password) throw new Error("Введите пароль Vega");
+        await api("/api/modules",{method:"POST",body:{action:"install",module:plan.module,ticket:plan.ticket,password}});
+        if(!d.open||!button.isConnected) return;
+        plan=null;
+        button.textContent="Установка запущена";
+        return await manage(panel);
+      }
       if(op==="check") {
         const result=$("#release-result");
         const testing=$("#include-rc").checked;
@@ -2019,7 +2052,24 @@ async function manage(panel) {
       message.textContent=e.message; message.scrollIntoView({block:"nearest"});
     } finally { button.disabled=false; }
   };
-  d.onclose=()=>d.replaceChildren();
+  let timer;
+  if(panel==="modules" && data.job?.busy) {
+    const poll=async()=>{
+      if(!d.open||!message.isConnected) return;
+      try {
+        const result=await api("/api/modules");
+        if(!d.open||!message.isConnected) return;
+        if(!result.job?.busy) return await manage(panel);
+        d.querySelector(".module-job").textContent=result.job.message;
+      } catch {
+        if(!message.isConnected) return;
+        d.querySelector(".module-job").textContent="Ждём подключения к Vega…";
+      }
+      timer=setTimeout(poll,3000);
+    };
+    timer=setTimeout(poll,3000);
+  }
+  d.onclose=()=>{clearTimeout(timer);d.replaceChildren();};
   if(!d.open) d.showModal();
   d.scrollTop=0;
 }

@@ -27,7 +27,7 @@ jobs:
           python -m pytest
           node --check frontend/app.js
           node --check frontend/sw.js
-          for file in install.sh uninstall.sh packaging/install-modules.sh scripts/vega-ldac android/build.sh packaging/armbian/customize-image.sh; do bash -n "$file"; done
+          for file in install.sh uninstall.sh packaging/install-modules.sh packaging/module-setup.sh packaging/add-module.sh scripts/vega-ldac android/build.sh packaging/armbian/customize-image.sh; do bash -n "$file"; done
           bash install.sh --check --offline --modules=all
       - name: Build test packages with a disposable Android key
         run: |
@@ -36,7 +36,7 @@ jobs:
           export VEGA_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
           bash android/build.sh
           mkdir -p out
-          cp dist/vega-109-android.apk out/
+          cp dist/vega-109-android.apk scripts/install-board.ps1 out/
           python scripts/release.py --out out --apk out/vega-109-android.apk
           python scripts/bundle.py out/vega-*.tar.gz --out out
           cd out
@@ -90,7 +90,7 @@ jobs:
       - name: Package server, installer and Armbian overlay
         run: |
           mkdir -p out
-          cp dist/vega-109-android.apk out/
+          cp dist/vega-109-android.apk scripts/install-board.ps1 out/
           python scripts/release.py --out out --apk out/vega-109-android.apk
           python scripts/bundle.py out/vega-*.tar.gz --out out
           cd out

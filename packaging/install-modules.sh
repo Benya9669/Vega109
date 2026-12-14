@@ -75,6 +75,10 @@ plan_modules() {
     ca-certificates curl openssl iproute2 dbus-user-session)
   commands=(python3 mpv ffmpeg pactl wpctl pw-dump openssl curl)
   imports=(aiohttp mutagen PIL)
+  optional_dependencies
+}
+
+optional_dependencies() {
   vega_units=()
   system_units=()
   if has_module bluetooth; then

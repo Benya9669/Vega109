@@ -1,0 +1,47 @@
+# Windows PowerShell 5.1 and PowerShell 7. The board prompts for sudo in its own TTY.
+[CmdletBinding()]
+param(
+    [ValidatePattern('^[a-zA-Z_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$')]
+    [string]$Board,
+    [string]$ReleaseDir,
+    [switch]$CheckOnly,
+    [switch]$KeepModules
+)
+$ErrorActionPreference = 'Stop'
+if (!$ReleaseDir) {
+    $ReleaseDir = $PSScriptRoot
+    if ((Split-Path -Leaf $PSScriptRoot) -eq 'scripts') {
+        $ReleaseDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\rc18-panel'
+    }
+}
+$files = @(Get-ChildItem -LiteralPath $ReleaseDir -File | Where-Object {
+    $_.Name -cmatch '^vega-\d+\.\d+\.\d+(-rc\d+)?\.tar\.gz$'
+})
+if ($files.Count -ne 1) { throw 'Expected one Vega installer archive in ReleaseDir.' }
+$file = $files[0]
+$name = $file.Name
+$folder = $name.Substring(0,$name.Length-7)
+$sidecar = $file.FullName + '.sha256'
+$expected = [IO.File]::ReadAllText($sidecar).Trim()
+$sha = [Security.Cryptography.SHA256]::Create()
+$stream = [IO.File]::OpenRead($file.FullName)
+try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+finally { $stream.Dispose(); $sha.Dispose() }
+if ($expected -ne "$digest  $name") { throw 'Vega SHA-256 mismatch.' }
+$entries = & tar.exe -tf $file.FullName
+if ($LASTEXITCODE -ne 0 -or $entries -cnotcontains "$folder/packaging/add-module.sh") {
+    throw 'Expected the Vega build with panel installation support.'
+}
+Write-Host "$name SHA-256 OK"
+if ($CheckOnly) { return }
+if (!$Board) { throw 'Specify -Board user@host.' }
+Get-Command scp.exe,ssh.exe -ErrorAction Stop | Out-Null
+$remote = 'vega-setup-' + [guid]::NewGuid().ToString('N')
+& ssh.exe $Board "mkdir -m 700 -- $remote"
+if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare staging directory on board.' }
+Write-Host "Staging in ~/$remote"
+& scp.exe $file.FullName $sidecar "${Board}:$remote/"
+if ($LASTEXITCODE -ne 0) { throw 'SCP failed. Installation was not started.' }
+$mode = if ($KeepModules) { '--non-interactive' } else { '--tui' }
+& ssh.exe -tt $Board "cd $remote && sha256sum -c $name.sha256 && tar -xzf $name && cd $folder && export TERM=xterm-256color && sudo ./install.sh $mode"
+if ($LASTEXITCODE -ne 0) { throw "SSH or installer exited with code $LASTEXITCODE." }

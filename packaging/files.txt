@@ -179,6 +179,8 @@ packaging/avahi/vega.service
 packaging/files.txt
 packaging/home-assistant.yaml
 packaging/install-modules.sh
+packaging/add-module.sh
+packaging/module-setup.sh
 packaging/ldac/README.md
 packaging/ldac/build.sh
 packaging/control.py
@@ -186,6 +188,7 @@ packaging/panel.py
 packaging/vega_local.py
 packaging/vega_tft.py
 packaging/vega_mqtt.py
+packaging/systemd/vega-add-module.service
 packaging/systemd/vega-control.socket
 packaging/systemd/vega-control@.service
 packaging/systemd/vega-panel.service
@@ -199,6 +202,7 @@ packaging/systemd/vega.service
 packaging/wireplumber/99-vega.conf
 pytest.ini
 scripts/bundle.py
+scripts/install-board.ps1
 scripts/release.py
 scripts/vega-ldac
 scripts/vega-logs

@@ -17,6 +17,8 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exit 1
 fi
 
+exec 8>/run/vega-control.lock
+flock -n 8 || { echo "Дождитесь завершения операции в панели Vega" >&2; exit 1; }
 if id vega >/dev/null 2>&1; then
   UID_VEGA=$(id -u vega)
   runuser -u vega -- env \
@@ -25,7 +27,8 @@ if id vega >/dev/null 2>&1; then
     systemctl --user disable --now vega-panel.service vega-mqtt.service vega.service 2>/dev/null || true
 fi
 systemctl disable --now vega-control.socket 2>/dev/null || true
-rm -f /etc/systemd/system/vega-control.socket /etc/systemd/system/vega-control@.service
+rm -f /etc/systemd/system/vega-control.socket /etc/systemd/system/vega-control@.service \
+  /etc/systemd/system/vega-add-module.service /run/vega-module-job.json
 rm -f /etc/avahi/services/vega.service.paused /etc/avahi/services/vega.service.disabled
 systemctl disable --now vega-bt-agent.service 2>/dev/null || true
 systemctl disable --now vega-smb-mount.path vega-smb-mount.service 2>/dev/null || true

@@ -1,5 +1,8 @@
 """Root side of the Vega settings socket. No client-supplied paths or commands."""
 import fcntl
+import hashlib
+import http.client
+import shutil
 import json
 import os
 from pathlib import Path
@@ -28,24 +31,28 @@ def names(path: Path, field: str) -> set[str]:
     return set(filter(None, value.partition("=")[2].split(",")))
 
 
-def store(disabled: set[str]) -> None:
-    with tempfile.NamedTemporaryFile(mode="w",dir=ETC,delete=False) as file:
-        file.write("VEGA_DISABLED=" + ",".join(sorted(disabled)) + "\n")
+def atomic_file(path: Path, text: str) -> None:
+    with tempfile.NamedTemporaryFile(mode="w",dir=path.parent,delete=False) as file:
+        file.write(text)
         file.flush()
         os.fsync(file.fileno())
     os.chmod(file.name, 0o644)
-    os.replace(file.name, FLAGS)
+    os.replace(file.name, path)
 
 
-def command(*args, data=None) -> None:
-    subprocess.run(args, input=data, timeout=12, check=True, stdout=subprocess.DEVNULL,
+def store(disabled: set[str]) -> None:
+    atomic_file(FLAGS,"VEGA_DISABLED=" + ",".join(sorted(disabled)) + "\n")
+
+
+def command(*args, data=None, timeout=12) -> None:
+    subprocess.run(args, input=data, timeout=timeout, check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"})
 
 
-def user(*args) -> None:
+def user(*args, timeout=12) -> None:
     run = "/run/user/" + str(pwd.getpwnam("vega").pw_uid)
     command("runuser","-u","vega","--","env","XDG_RUNTIME_DIR="+run,
-            "DBUS_SESSION_BUS_ADDRESS=unix:path="+run+"/bus","systemctl","--user",*args)
+            "DBUS_SESSION_BUS_ADDRESS=unix:path="+run+"/bus","systemctl","--user",*args,timeout=timeout)
 
 
 def hardware(installed: set[str], disabled: set[str], changed: set[str], offline=False) -> None:
@@ -107,9 +114,132 @@ def configure(request: dict) -> dict:
     return {"ok":True,"restart":True}
 
 
+KIT = Path("/opt/vega/modules/packaging/add-module.sh")
+JOB = Path("/run/vega-module-job.json")
+LOCK = Path("/run/vega-control.lock")
+INSTALLABLE = OPTIONAL | {"spotify"}
+ACTIVE = {"pending", "refresh", "packages", "setup", "restart"}
+ENV = {"PATH":"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL":"C.UTF-8"}
+
+
+def job() -> dict:
+    if not JOB.exists():
+        return {}
+    return json.loads(JOB.read_text())
+
+
+def progress(module: str, stage: str, ticket: str = "") -> None:
+    atomic_file(JOB, json.dumps({"module":module, "stage":stage, "ticket":ticket}))
+
+
+def plan(module: str) -> dict:
+    if not isinstance(module, str) or module not in INSTALLABLE:
+        raise ValueError("Этот модуль нельзя установить из панели")
+    installed = names(ETC/"modules.conf","VEGA_MODULES")
+    disabled = names(FLAGS, "VEGA_DISABLED")
+    if "core" not in installed or not installed <= OPTIONAL | {"core"}:
+        raise ValueError("Проверьте список модулей на плате")
+    if module in installed or (module == "spotify" and shutil.which("librespot", path=ENV["PATH"])):
+        raise ValueError("Модуль уже установлен. Откройте настройки заново.")
+    if module == "airplay" and (ETC/"keep-system-airplay").exists():
+        raise ValueError("При установке выбран отдельный системный AirPlay")
+    if module == "ldac":
+        if "bluetooth" not in installed - disabled:
+            raise ValueError("Сначала установите и включите Bluetooth")
+        if subprocess.run(["/usr/local/bin/vega-ldac","--compatible"],env=ENV,timeout=8,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+            raise ValueError("Для LDAC нужны ARM64 и PipeWire с модулем Bluetooth версии 1.6.9")
+    raw = subprocess.check_output(["/bin/bash",str(KIT),"plan",module],env=ENV,timeout=8)
+    packages = raw.decode("ascii").splitlines()
+    if not packages or any(not re.fullmatch(r"[a-z0-9][a-z0-9.+-]*", p) for p in packages):
+        raise ValueError("Недоступен план установки")
+    digest = json.dumps([module, packages, sorted(installed), sorted(disabled)])
+    return {"ok":True, "module":module, "packages":packages,
+            "ticket":hashlib.sha256(digest.encode()).hexdigest()}
+
+
+def enqueue(request: dict) -> dict:
+    info = plan(request.get("module"))
+    if info["ticket"] != request.get("ticket"):
+        raise ValueError("Состав изменился. Проверьте план ещё раз.")
+    module = info["module"]
+    progress(module,"pending",info["ticket"])
+    try:
+        command("systemctl","--no-block","start","vega-add-module.service")
+    except (OSError,subprocess.SubprocessError):
+        progress(module,"failed-pending")
+        raise
+    return {"ok":True, "started":True}
+
+
+def wait_for_vega(port: int) -> None:
+    for _ in range(30):
+        conn = http.client.HTTPConnection("127.0.0.1",port,timeout=2)
+        try:
+            conn.request("GET","/api/health?ready=1")
+            res = conn.getresponse()
+            if res.status == 200 and json.loads(res.read(2048)).get("ready") is True:
+                return
+        except (OSError,ValueError,http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+        time.sleep(1)
+    raise RuntimeError("Vega did not start")
+
+
+def install_module() -> None:
+    # Called by the system unit after the socket has released its lock.
+    current = job()
+    if current.get("stage") != "pending":
+        raise ValueError("Нет ожидающей установки")
+    module = current["module"]
+    if current["ticket"] != plan(module)["ticket"]:
+        raise ValueError("План изменился")
+    port = int(os.environ.get("VEGA_PORT","8080"))
+    for stage in ("refresh","packages","setup"):
+        progress(module,stage)
+        subprocess.run(["/bin/bash",str(KIT),stage,module],check=True,
+                       env={**ENV,"VEGA_PORT":str(port)})
+    # Commit the selection only after APT and module-specific checks succeeded.
+    path = ETC/"modules.conf"
+    original = path.read_text()
+    disabled = names(FLAGS,"VEGA_DISABLED")
+    installed = names(path,"VEGA_MODULES")
+    progress(module,"restart")
+    try:
+        if module in OPTIONAL:
+            atomic_file(path, original.strip()+","+module+"\n")
+        store(disabled - {module})
+        hardware(installed | {module},disabled - {module},{module})
+        user("restart","vega.service",timeout=35)
+        wait_for_vega(port)
+    except Exception:
+        atomic_file(path,original)
+        store(disabled)
+        try:
+            hardware(installed | {module},disabled | {module},{module})
+        finally:
+            user("restart","vega.service",timeout=35)
+        raise
+    progress(module,"done")
+
+
+def finish_job() -> None:
+    current = job()
+    if current.get("stage") in ACTIVE:
+        progress(current["module"], "failed-"+current["stage"])
+
+
 def execute(request: dict) -> dict:
     if not isinstance(request, dict):
         raise ValueError("Ожидается команда Vega")
+    if job().get("stage") in ACTIVE:
+        raise ValueError("Дождитесь окончания установки")
+    if request.get("action") == "plan":
+        return plan(request.get("module"))
+    if request.get("action") == "install":
+        return enqueue(request)
     if request.get("action") == "restart":
         return {"ok":True,"restart":True}
     if request.get("action") == "modules":
@@ -131,7 +261,7 @@ def main() -> None:
             raise PermissionError("Invalid local user")
         peer.settimeout(8)
         raw = peer.makefile("rb").readline(4097)
-    with open("/run/vega-control.lock","w") as lock:
+    with open(LOCK,"w") as lock:
         if len(raw)>4096 or not raw.endswith(b"\n"):
             raise ValueError("Слишком большой запрос")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -150,6 +280,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] in (["install"], ["finish"]):
+        with open(LOCK,"w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if sys.argv[1] == "finish":
+                finish_job()
+            else:
+                install_module()
+        raise SystemExit(0)
     try:
         main()
     except (ValueError,TypeError,AttributeError,OSError,subprocess.SubprocessError) as exc:

@@ -91,6 +91,11 @@ step() {
 
 quiet() { "$@" >/dev/null 2>&1; }
 
+if (( ! CHECK && ! OFFLINE )); then
+  exec 8>/run/vega-control.lock
+  flock -n 8 || { warn "Дождитесь завершения операции в панели Vega"; exit 1; }
+fi
+
 log "Проверяем комплект Vega"
 trap 'rc=$?; if (( BASH_SUBSHELL == 0 )); then warn "Сбой на этапе «$stage», строка $LINENO, код $rc"; fi; exit "$rc"' ERR
 [[ -s "$ROOT/backend/vega/__init__.py" ]] || { warn "Неполный комплект, нет backend/vega/__init__.py"; exit 1; }
@@ -134,7 +139,10 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 fi
 
-for file in packaging/control.py packaging/systemd/vega-control.socket packaging/systemd/vega-control@.service \
+for file in packaging/add-module.sh packaging/module-setup.sh packaging/systemd/vega-add-module.service \
+            packaging/systemd/vega-bt-agent.service packaging/systemd/vega-smb-mount.service \
+            packaging/systemd/vega-smb-mount.path packaging/wireplumber/99-vega.conf packaging/avahi/vega.service \
+            packaging/control.py packaging/systemd/vega-control.socket packaging/systemd/vega-control@.service \
             backend/vega/__main__.py frontend/index.html frontend/sw.js packaging/systemd/vega.service \
             packaging/systemd/vega-panel.service packaging/systemd/vega-mqtt.service \
             packaging/panel.py packaging/vega_local.py packaging/vega_tft.py packaging/vega_mqtt.py \
@@ -144,6 +152,7 @@ done
 [[ -s $ROOT/packaging/install-modules.sh ]] || { warn "Нет packaging/install-modules.sh"; exit 1; }
 # shellcheck source=packaging/install-modules.sh
 source "$ROOT/packaging/install-modules.sh"
+source "$ROOT/packaging/module-setup.sh"
 read_modules
 if [[ $ui == --tui || ( $ui == auto && $CHECK == 0 && $OFFLINE == 0 && -z $module_request && -t 0 && -t 1 ) ]]; then
   if [[ ! -t 0 || ! -t 1 || $OFFLINE == 1 ]]; then
@@ -156,8 +165,7 @@ if [[ $ui == --tui || ( $ui == auto && $CHECK == 0 && $OFFLINE == 0 && -z $modul
 fi
 ldac_bundle="$ROOT/dist/vega-ldac-pipewire-1.6.9-arm64.tgz"
 if has_module ldac; then
-  printf '%s  %s\n' '460439c07f788d63e6012697ceb614b11c36887c4dc137d8235788e973a34a43' "$ldac_bundle" | sha256sum --check --status ||
-    { warn "Архив LDAC отсутствует или повреждён"; exit 1; }
+  verify_ldac
   if ! bash "$ROOT/scripts/vega-ldac" --compatible; then
     warn "LDAC требует Debian ARM64 и PipeWire 1.6.9. Проверим ещё раз после установки пакетов. Автоперехода на backports нет."
   fi
@@ -230,13 +238,7 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 fi
 if has_module bluetooth; then
-  if (( ! OFFLINE )); then
-    detail "Останавливаем BlueALSA, если он установлен"
-    systemctl disable --now bluealsa.service bluealsa-aplay.service 2>/dev/null || true
-  fi
-  for unit in bluealsa.service bluealsa-aplay.service; do
-    systemctl mask "$unit" 2>/dev/null || true
-  done
+  disable_bluealsa
 fi
 
 log "Создаём пользователя и каталоги"
@@ -301,6 +303,22 @@ chmod -R a+rX /opt/vega /usr/share/vega
 
 detail "Устанавливаем службы systemd и утилиты диагностики"
 install -d -m 0755 /etc/vega
+# Keep only the trusted templates and scripts for adding optional components.
+kit=/opt/vega/modules
+install -d -m 0755 "$kit"/{packaging/{systemd,wireplumber,avahi},dist,scripts}
+install -m 0644 "$ROOT"/packaging/{install-modules,module-setup,add-module}.sh "$kit/packaging/"
+install -m 0644 "$ROOT"/packaging/systemd/{vega-bt-agent.service,vega-smb-mount.service,vega-smb-mount.path} "$kit/packaging/systemd/"
+install -m 0644 "$ROOT/packaging/wireplumber/99-vega.conf" "$kit/packaging/wireplumber/"
+install -m 0644 "$ROOT/packaging/avahi/vega.service" "$kit/packaging/avahi/"
+install -m 0644 "$ROOT/scripts/vega-mdns" "$kit/scripts/"
+if [[ -f $ldac_bundle ]]; then install -m 0644 "$ldac_bundle" "$kit/dist/"; fi
+install -m 0644 "$ROOT/packaging/systemd/vega-add-module.service" /etc/systemd/system/
+sed -i "s/VEGA_PORT=8080/VEGA_PORT=$PORT/" /etc/systemd/system/vega-add-module.service
+if [[ ${VEGA_KEEP_SYSTEM_AIRPLAY:-0} == 1 ]]; then
+  touch /etc/vega/keep-system-airplay
+elif [[ -f /etc/vega/keep-system-airplay ]]; then
+  mv -f /etc/vega/keep-system-airplay /etc/vega/keep-system-airplay.disabled
+fi
 install -m 0644 "$ROOT/packaging/control.py" /opt/vega/control.py
 install -m 0644 "$ROOT/packaging/systemd/vega-control.socket" "$ROOT/packaging/systemd/vega-control@.service" /etc/systemd/system/
 if [[ ! -e /etc/vega/disabled.conf ]]; then
@@ -364,13 +382,7 @@ install -m 0755 "$ROOT/scripts/vega-logs" /usr/local/bin/vega-logs
 install -m 0755 "$ROOT/scripts/vega-ldac" /usr/local/bin/vega-ldac
 
 if has_module ldac; then
-  log "Проверяем и подключаем декодер LDAC 1.6.9"
-  (
-    stage_ldac=$(mktemp -d)
-    trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage_ldac"' EXIT
-    tar -xzf "$ldac_bundle" --no-same-owner -C "$stage_ldac"
-    /usr/local/bin/vega-ldac enable "$stage_ldac/vega-ldac-pipewire-1.6.9-arm64"
-  )
+  setup_ldac
 elif (( ldac_previous )) && [[ -L /etc/systemd/user-generators/vega-ldac-generator ]]; then
   step "Отключение локального декодера LDAC" /usr/local/bin/vega-ldac disable
 fi
@@ -379,58 +391,13 @@ fi
 sed -i "s/VEGA_PORT=8080/VEGA_PORT=$PORT/" /etc/systemd/user/vega.service /etc/systemd/user/vega-update.service \
   /etc/systemd/user/vega-panel.service /etc/systemd/user/vega-mqtt.service
 if has_module mdns; then
-  install -m 0644 "$ROOT/packaging/avahi/vega.service" /etc/avahi/services/vega.service
-  sed -i "s#<port>8080</port>#<port>$PORT</port>#" /etc/avahi/services/vega.service
-
-  log "Настраиваем поиск Vega в сетях с IPv6"
-  mdns_args=(--apply --if-unset)
-  if (( OFFLINE )); then mdns_args+=(--offline); fi
-  step "Публикация IPv4 через IPv6 mDNS (Avahi)" python3 "$ROOT/scripts/vega-mdns" "${mdns_args[@]}" ||
-    warn "Не удалось настроить поиск по IPv6. В пульте можно ввести IPv4 вручную."
+  setup_mdns
 elif [[ -f /etc/avahi/services/vega.service ]]; then
   mv --backup=numbered /etc/avahi/services/vega.service /etc/avahi/services/vega.service.disabled
 fi
 
 if has_module bluetooth; then
-  log "Настраиваем BlueZ"
-  BLUETOOTH_CONF=/etc/bluetooth/main.conf
-  if [[ -f "$BLUETOOTH_CONF" && ! -f "${BLUETOOTH_CONF}.vega-original" ]]; then
-    detail "Сохраняем исходную конфигурацию BlueZ в main.conf.vega-original"
-    cp -a "$BLUETOOTH_CONF" "${BLUETOOTH_CONF}.vega-original"
-  fi
-  detail "Настраиваем имя Bluetooth-приёмника и окно сопряжения на 120 с"
-  python3 - "$BLUETOOTH_CONF" "$BT_NAME" <<'PY'
-import configparser
-import os
-import sys
-import tempfile
-
-path, name = sys.argv[1], sys.argv[2]
-parser = configparser.RawConfigParser(interpolation=None, strict=False)
-parser.optionxform = str
-if os.path.exists(path):
-    parser.read(path, encoding="utf-8")
-for section in ("General", "Policy"):
-    if not parser.has_section(section):
-        parser.add_section(section)
-parser.set("General", "Name", name)
-# MediaPlayer1.ObexPort and Track.ImgHandle are experimental on Debian 13.
-parser.set("General", "Experimental", "true")
-parser.set("General", "Class", "0x240414")
-parser.set("General", "ControllerMode", "dual")
-parser.set("General", "DiscoverableTimeout", "120")
-parser.set("General", "PairableTimeout", "120")
-parser.set("General", "FastConnectable", "true")
-parser.set("General", "JustWorksRepairing", "always")
-parser.set("General", "AutoEnable", "true")
-parser.set("Policy", "AutoEnable", "true")
-fd, tmp = tempfile.mkstemp(prefix="main.conf.", dir=os.path.dirname(path))
-os.close(fd)
-with open(tmp, "w", encoding="utf-8") as fh:
-    parser.write(fh)
-os.chmod(tmp, 0o644)
-os.replace(tmp, path)
-PY
+  setup_bluez
 fi
 
 python3 -IB /opt/vega/control.py reconcile

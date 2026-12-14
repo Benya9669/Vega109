@@ -165,6 +165,27 @@ async def _run(tmp_path: Path):
         with patch("vega.features.control", AsyncMock(return_value={"ok":True})) as control:
             assert (await client.post("/api/modules", headers=headers, json=change)).status == 200
             control.assert_awaited_once_with(change)
+        with patch("vega.features.installable", return_value=True), patch("vega.features.control",
+                AsyncMock(return_value={"ok":True,"packages":["acl"],"ticket":"f"*64})) as control:
+            plan = {"action":"plan","module":"oled"}
+            install = {"action":"install","module":"oled","ticket":"f"*64}
+            assert (await client.post("/api/modules",json=plan)).status == 403
+            response = await client.post("/api/modules",headers=headers,json=plan)
+            assert (await response.json())["packages"] == ["acl"]
+            control.assert_awaited_once_with(plan)
+            assert (await client.post("/api/modules",headers=headers,json=install)).status == 403
+            control.reset_mock()
+            with patch.object(vega.auth,"check_password",return_value=True):
+                vega._testing = True
+                assert (await client.post("/api/modules",headers=headers,json=install)).status == 409
+                vega._testing = False
+                request = {**install,"packages":["unexpected"],"password":"ignored"}
+                assert (await client.post("/api/modules",headers=headers,json=request)).status == 202
+                control.assert_awaited_once_with(install)
+        with patch("vega.features.installation",return_value={"busy":True}):
+            assert (await client.get("/api/modules")).status == 200
+            assert (await client.post("/api/modules",headers=headers,json=change)).status == 409
+            assert (await client.post("/api/update",headers=headers,json={})).status == 409
         config.disabled = frozenset({"nextcloud","radio","usb","podcast"})
         for endpoint in ("/api/library/albums","/api/podcasts","/api/usb/tracks"):
             assert (await client.get(endpoint)).status == 409

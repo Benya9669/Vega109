@@ -92,3 +92,65 @@ def test_room_impulse_is_bounded_and_stereo(tmp_path, monkeypatch):
     assert [n["config"]["channel"] for n in graph["nodes"] if n["label"]=="convolver"] == [0,1]
     write(17000)
     assert not hifi.room_impulse(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux systemd helper")
+@pytest.mark.parametrize("failure", ["", "packages", "restart"])
+def test_module_install_is_additive_and_recovers(tmp_path, monkeypatch, failure):
+    from unittest.mock import Mock
+    import subprocess
+    root = Path(__file__).parents[2]
+    control = runpy.run_path(str(root/"packaging/control.py"))
+    execute = control["execute"]
+    env = execute.__globals__
+    kit = root/"packaging/add-module.sh"
+    modules = tmp_path/"modules.conf"
+    disabled = tmp_path/"disabled.conf"
+    modules.write_text("VEGA_MODULES=core,mdns\n")
+    disabled.write_text("VEGA_DISABLED=mqtt,radio\n")
+    phases = []
+
+    def step(argv, **kwargs):
+        assert argv[:2] == ["/bin/bash", str(kit)] and argv[3:] == ["mqtt"]
+        phases.append(argv[2])
+        if argv[2] == failure:
+            raise subprocess.CalledProcessError(1, argv)
+
+    # Real dependency selection, no APT calls or live services.
+    plan = subprocess.check_output(["bash", str(kit), "plan","mqtt"])
+    assert plan.splitlines() == [b"python3-paho-mqtt"]
+    commands = Mock()
+    runner = Mock(run=step, check_output=Mock(return_value=plan))
+    for key, value in {
+        "KIT":kit,"ETC":tmp_path,"FLAGS":disabled,"JOB":tmp_path/"job",
+        "subprocess":runner,"command":commands,"user":Mock(),"hardware":Mock(),
+        "wait_for_vega":Mock(side_effect=RuntimeError() if failure=="restart" else None),
+    }.items():
+        monkeypatch.setitem(env,key,value)
+    monkeypatch.setattr(features,"JOB",env["JOB"])
+    assert env["INSTALLABLE"] == features.INSTALLABLE
+    for invalid in ("mdns","core","nextcloud","--help","mqtt,dlna","../","tidal",None,["mqtt"]):
+        with pytest.raises(ValueError):
+            execute({"action":"plan","module":invalid})
+    info = execute({"action":"plan","module":"mqtt"})
+    commands.assert_not_called()
+    request = {"action":"install","module":"mqtt","ticket":info["ticket"]}
+    with pytest.raises(ValueError):
+        execute({**request,"ticket":"0"*64})
+    assert execute(request)["started"]
+    assert features.installation()["busy"]
+    commands.assert_called_once_with("systemctl","--no-block","start","vega-add-module.service")
+    with pytest.raises(ValueError):
+        execute(request)
+    if failure:
+        with pytest.raises((RuntimeError,subprocess.CalledProcessError)):
+            control["install_module"]()
+    else:
+        control["install_module"]()
+    control["finish_job"]()
+    job = features.installation()
+    assert job["stage"] == ("failed-"+failure if failure else "done")
+    assert not job["busy"] and "ticket" not in job
+    assert phases == ["refresh","packages"] + ([] if failure=="packages" else ["setup"])
+    assert modules.read_text().strip() == ("VEGA_MODULES=core,mdns" if failure else "VEGA_MODULES=core,mdns,mqtt")
+    assert disabled.read_text().strip() == ("VEGA_DISABLED=mqtt,radio" if failure else "VEGA_DISABLED=radio")

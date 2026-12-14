@@ -1,0 +1,12 @@
+[Unit]
+Description=Install a selected Vega module from the local kit
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=VEGA_PORT=8080
+ExecStart=/usr/bin/python3 -IB /opt/vega/control.py install
+ExecStopPost=/usr/bin/python3 -IB /opt/vega/control.py finish
+TimeoutStartSec=infinity
+PrivateTmp=yes
+UMask=0022
