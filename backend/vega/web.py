@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -971,9 +972,25 @@ def create_app(vega: VegaApp) -> web.Application:
     app.router.add_post("/api/modules", module_settings)
     app.router.add_get("/api/preferences", preferences)
     app.router.add_post("/api/preferences", preferences)
+    remote_apk = Path(__file__).with_name("remote.apk")
+
+    async def android_remote(request: web.Request) -> web.Response:
+        if not remote_apk.is_file():
+            raise ApiError("В этой сборке нет подписанного пульта",404)
+        if request.path.endswith(".apk"):
+            return web.FileResponse(remote_apk,headers={
+                "Content-Type":"application/vnd.android.package-archive",
+                "Content-Disposition":'attachment; filename="vega-109-android.apk"',
+                "Cache-Control":"private, no-store"})
+        digest = await asyncio.to_thread(lambda: hashlib.sha256(remote_apk.read_bytes()).hexdigest())
+        return _json({"version":__version__,"sha256":digest})
+
+    app.router.add_get("/api/android",android_remote)
+    app.router.add_get("/api/android/vega-109-android.apk",android_remote)
+
     async def apply_upgrade(request: web.Request) -> web.Response:
         if request.method == "GET":
-            return _json(upgrade.status())
+            return _json({**upgrade.status(),"android":remote_apk.is_file()})
         data = await _body(request)
         action = data.get("action", "local")
         if action == "check":

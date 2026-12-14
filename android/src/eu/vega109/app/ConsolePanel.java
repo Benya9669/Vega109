@@ -383,6 +383,27 @@ final class ConsolePanel {
         });
     }
 
+    private void watchUpdate(TextView hint,String stage) {
+        hint.postDelayed(()->{
+            if(!hint.isAttachedToWindow() || a.isFinishing()) return;
+            a.get("/api/update",r->{
+                if(!hint.isAttachedToWindow()) return;
+                JSONObject job=r.optJSONObject("job");
+                if(job!=null && stage.equals(job.optString("stage"))) {
+                    hint.setText("Проверяем статус каждые 4 секунды");
+                    watchUpdate(hint,stage);
+                } else {
+                    if(dialog!=null) dialog.dismiss();
+                    manage("Обновления");
+                }
+            },error->{
+                if(!hint.isAttachedToWindow()) return;
+                hint.setText("Ожидаем подключения к Vega…");
+                watchUpdate(hint,stage);
+            });
+        },4000);
+    }
+
     private void updates(JSONObject data) {
         section("Проигрыватель");
         note("Установлена Vega "+data.optString("current"));
@@ -391,7 +412,17 @@ final class ConsolePanel {
         if(job!=null) {
             String[] stages={"pending","download","verify","trial","installed","failed","rollback","packages","rollback-running"};
             String[] names={"В очереди","Загрузка","Проверка подписи","Проверка запуска","Установлено","Ошибка обновления","Возврат к предыдущей версии","Проверка зависимостей","Восстановление файлов"};
-            for(int i=0;i<stages.length;i++) if(stages[i].equals(job.optString("stage"))) note(names[i]+" "+job.optString("target"));
+            for(int i=0;i<stages.length;i++) if(stages[i].equals(job.optString("stage"))) {
+                note(names[i]+" "+job.optString("target"));
+                if(job.optBoolean("system") && (i<4 || i>=7)) {
+                    android.widget.ProgressBar bar=new android.widget.ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
+                    bar.setIndeterminate(true);
+                    box.addView(bar);
+                    TextView hint=a.text("Проверяем статус каждые 4 секунды",13,false);
+                    box.addView(hint);
+                    watchUpdate(hint,job.optString("stage"));
+                }
+            }
         }
         if(!data.optBoolean("trusted")) note("Для установки нужен доверенный ключ на плате.");
         CheckBox rc=option("Включая тестовые версии RC",false);
@@ -441,6 +472,7 @@ final class ConsolePanel {
         section("Android");
         note("Пульт "+android.version()+" · "+a.getPackageName());
         key("Проверить обновления пульта",()->android.check(rc.isChecked()));
+        if(data.optBoolean("android")) key("Обновить пульт с Vega",()->android.check(rc.isChecked(),true));
     }
 
     private void system(JSONObject data) {

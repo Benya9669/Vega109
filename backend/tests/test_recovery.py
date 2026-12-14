@@ -305,3 +305,28 @@ def test_a2dp_wrong_output_requires_two_graphs_and_repairs_without_disconnect(tm
         assert app.bluetooth_snapshot()["output_link"] == "unknown"
         await app.state.close()
     asyncio.run(run())
+
+def test_late_bluez_startup_is_nonblocking_and_respects_cancellation(tmp_path):
+    async def run():
+        app = VegaApp(AppConfig(str(tmp_path),str(tmp_path/"cache"),"."))
+        pending = asyncio.Event()
+        app.bluetooth.refresh = AsyncMock(side_effect=pending.wait)
+        await asyncio.wait_for(app.bluetooth.start(),1)
+        await asyncio.sleep(0)
+        app.bluetooth.refresh.assert_awaited_once()
+        app.state.settings["bt_startup"] = "A"
+        app._bt_startup_at = time.monotonic()-1
+        app._check_bluetooth(app.bluetooth.snapshot(),"nextcloud")
+        assert app._bt_startup_at > time.monotonic()
+        app._cancel_bt_retry()
+        app.bluetooth.devices = [{"address":"A","connected":False,"paired":True,"trusted":True}]
+        app._restore_bt = AsyncMock()
+        app._check_bluetooth(app.bluetooth.snapshot(),"nextcloud")
+        assert app._bt_recovery_task is None
+        app._bt_startup_at = time.monotonic()-1
+        app._check_bluetooth(app.bluetooth.snapshot(),"nextcloud")
+        await app._bt_recovery_task
+        app._restore_bt.assert_awaited_once()
+        await app.bluetooth.stop()
+        await app.state.close()
+    asyncio.run(run())

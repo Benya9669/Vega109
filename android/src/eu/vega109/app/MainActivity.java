@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     };
     private SharedPreferences prefs;
     private VegaClient client;
+    VegaClient updateClient() { return client; }
     private VegaClient.EventStream events;
     private VegaClient.EventStream meters;
     private boolean foreground;

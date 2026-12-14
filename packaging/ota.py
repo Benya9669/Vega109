@@ -233,7 +233,8 @@ def reload_services() -> None:
     user("daemon-reload")
     for unit in ("vega-bt-agent.service","vega-smb-mount.path"):
         if Path("/etc/systemd/system",unit).is_file():
-            run("systemctl","try-restart",unit)
+            # Do not keep the main player offline while an auxiliary unit stops.
+            run("systemctl","--no-block","try-restart",unit)
     user("restart","wireplumber.service")
     user("start","vega.service")
 

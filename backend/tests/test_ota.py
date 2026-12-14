@@ -131,3 +131,14 @@ def test_previous_version_is_local_single_step_and_reversible_on_failure(worker,
     assert worker["code_version"](marker) == old and not extra.exists()
     with pytest.raises(ValueError):
         worker["previous_files"](target,old)
+
+def test_agent_restart_is_bounded_even_for_rc19_worker(worker,monkeypatch):
+    agent = ROOT/"packaging/systemd/vega-bt-agent.service"
+    assert "TimeoutStopSec=5s" in agent.read_text().splitlines()
+    calls = []
+    worker["run"] = lambda *args: calls.append(args)
+    monkeypatch.setattr(Path,"is_file",lambda path: True)
+    worker["reload_services"] = runpy.run_path(str(ROOT/"packaging/ota.py"))["reload_services"]
+    worker["reload_services"].__globals__.update(run=worker["run"],user=worker["user"])
+    worker["reload_services"]()
+    assert ("systemctl","--no-block","try-restart",agent.name) in calls

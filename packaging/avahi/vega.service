@@ -6,6 +6,6 @@
     <type>_http._tcp</type>
     <port>8080</port>
     <txt-record>path=/</txt-record>
-    <txt-record>version=1.0.0-rc21</txt-record>
+    <txt-record>version=1.0.0-rc22</txt-record>
   </service>
 </service-group>

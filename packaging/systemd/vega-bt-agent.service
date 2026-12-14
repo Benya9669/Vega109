@@ -7,6 +7,8 @@ Requires=bluetooth.service
 ExecCondition=/usr/bin/grep -Evq '(^|[=,])bluetooth(,|$)' /etc/vega/disabled.conf
 Type=simple
 ExecStart=/usr/bin/bt-agent -c NoInputNoOutput
+# A stuck pairing agent must not outlive the 60 s OTA command deadline.
+TimeoutStopSec=5s
 Restart=always
 RestartSec=2
 NoNewPrivileges=yes

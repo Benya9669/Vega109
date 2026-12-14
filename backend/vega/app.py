@@ -194,7 +194,8 @@ class VegaApp:
         self._bt_recovery_task: asyncio.Task | None = None
         self._bt_manual = 0
         self._bt_user_revision = 0
-        self._bt_startup_at = time.monotonic() + 15
+        self._bt_startup_at = time.monotonic() + 2
+        self._bt_startup_deadline = self._bt_startup_at + 45
         self._bt_fault = False
         self.sleep_until = 0.0
         self._control_lock = asyncio.Lock()
@@ -1501,12 +1502,16 @@ class VegaApp:
         if busy or self._closing or self._bt_manual:
             return
         if self._bt_startup_at and now >= self._bt_startup_at:
-            self._bt_startup_at = 0
             address = self.state.settings.get("bt_startup")
-            if (address and not connected and self.arbiter.mode != "nextcloud"
-                    and not self.player.playing and any(
-                        d.get("address") == address and d.get("paired") and d.get("trusted")
-                        for d in snap["devices"])):
+            allowed = (address and not connected and self.arbiter.mode != "nextcloud"
+                       and not self.player.playing and not self.inputs.kind and not self._testing)
+            ready = any(d.get("address") == address and d.get("paired") and d.get("trusted")
+                        for d in snap["devices"])
+            if allowed and not ready and now < self._bt_startup_deadline:
+                self._bt_startup_at = now + 2
+            else:
+                self._bt_startup_at = 0
+            if allowed and ready:
                 self._bt_recovery_task = asyncio.create_task(
                     self._restore_bt(address, False, self._bt_user_revision))
                 return

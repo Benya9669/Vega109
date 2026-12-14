@@ -77,7 +77,8 @@ final class AppUpdate {
                     url=new URL(url,c.getHeaderField("Location"));
                     continue;
                 }
-                if(code!=200 || c.getContentLength()>limit) throw new IOException("Release unavailable");
+                if(code!=200) throw new IOException("HTTP "+code);
+                if(c.getContentLength()>limit) throw new IOException("Release too large");
                 try(InputStream in=c.getInputStream()) {
                     byte[] buf=new byte[32768];
                     int n;
@@ -125,25 +126,59 @@ final class AppUpdate {
         a.runOnUiThread(()->Toast.makeText(a.getApplicationContext(),message,Toast.LENGTH_LONG).show());
     }
 
-    void check(boolean testing) {
+    private static String reason(Exception e) {
+        if(e instanceof java.net.UnknownHostException) return "не удалось найти адрес сервера (DNS)";
+        if(e instanceof javax.net.ssl.SSLException) return "ошибка TLS, проверьте дату и сертификаты";
+        if(e instanceof java.net.SocketTimeoutException) return "сервер не ответил вовремя";
+        if(e instanceof org.json.JSONException) return "неожиданный формат ответа";
+        String message=e.getMessage();
+        if("HTTP 403".equals(message)||"HTTP 429".equals(message)) return message+" · доступ ограничен, повторите позже";
+        if(message!=null && message.matches("HTTP [0-9]{3}")) return message;
+        return "ошибка соединения ("+e.getClass().getSimpleName()+")";
+    }
+
+    void check(boolean testing) { check(testing,false); }
+    void check(boolean testing,boolean localOnly) {
         if(!busy.compareAndSet(false,true)) { tell("Проверка уже выполняется"); return; }
+        VegaClient board=a.updateClient();
         tell("Проверяем обновления пульта…");
         new Thread(()->{
             try {
-                String target=latest(testing);
+                String found="", digest="";
+                Exception failure=null;
+                if(!localOnly) {
+                    try { found=latest(testing); }
+                    catch(Exception ex) { failure=ex; }
+                }
+                if(localOnly || failure!=null) {
+                    try {
+                        if(board==null) throw new IOException();
+                        JSONObject meta=board.request("/api/android",null);
+                        String candidate=meta.getString("version");
+                        if((testing || !candidate.contains("-rc")) && ReleaseVersion.newer(candidate,version())) {
+                            found=candidate;
+                            digest=meta.getString("sha256");
+                            if(!digest.matches("[a-f0-9]{64}")) throw new IOException();
+                        }
+                    } catch(Exception ex) {
+                        if(failure==null) { tell("APK на Vega недоступен. Обновите плату до 1.0.0."); return; }
+                    }
+                    if(failure!=null && digest.isEmpty()) throw failure;
+                }
+                final String target=found, local=digest;
                 if(target.isEmpty()) tell("Новых версий пульта нет");
                 else a.runOnUiThread(()->{
                     if(a.isFinishing()||a.isDestroyed()) return;
                     new AlertDialog.Builder(a).setTitle("Пульт Vega "+target)
-                        .setMessage("Скачать APK с GitHub и проверить подпись? Установку нужно подтвердить в Android.")
-                        .setNegativeButton("Отмена",null).setPositiveButton("Обновить",(d,n)->start(target)).show();
+                        .setMessage("Скачать APK с "+(local.isEmpty()?"GitHub":"Vega")+" и проверить подпись? Установку нужно подтвердить в Android.")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Обновить",(d,n)->start(target,local,board)).show();
                 });
-            } catch(Exception ex) { tell("Не удалось проверить выпуски пульта на GitHub"); }
+            } catch(Exception ex) { tell("GitHub · "+reason(ex)+". Попробуйте обновление с Vega."); }
             finally { busy.set(false); }
         },"vega-release-check").start();
     }
 
-    private void start(String target) {
+    private void start(String target,String local,VegaClient board) {
         if(Build.VERSION.SDK_INT>=26 && !a.getPackageManager().canRequestPackageInstalls()) {
             tell("Разрешите установку из этого источника и повторите обновление пульта.");
             try { a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName()))); }
@@ -157,10 +192,10 @@ final class AppUpdate {
             try {
                 file=File.createTempFile("update-",".apk",a.getCacheDir());
                 String url="https://github.com/"+REPO+"/releases/download/v"+target+"/"+APK;
-                String checksum=text(url+".sha256",256).trim();
+                String checksum=local.isEmpty()?text(url+".sha256",256).trim():local+"  "+APK;
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
                 try(OutputStream out=new java.security.DigestOutputStream(new FileOutputStream(file),digest)) {
-                    fetch(url,32*1024*1024,out);
+                    if(local.isEmpty()) fetch(url,32*1024*1024,out); else board.downloadRemote(out);
                 }
                 StringBuilder hex=new StringBuilder();
                 for(byte b:digest.digest()) hex.append(String.format(Locale.ROOT,"%02x",b&255));

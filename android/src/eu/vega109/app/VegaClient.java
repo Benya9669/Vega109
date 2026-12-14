@@ -227,6 +227,21 @@ final class VegaClient {
         }
     }
 
+    void downloadRemote(OutputStream out) throws IOException {
+        HttpURLConnection conn=open("/api/android/vega-109-android.apk","application/vnd.android.package-archive",cookie());
+        try {
+            if(conn.getResponseCode()!=200) throw new IOException("APK unavailable");
+            try(java.io.InputStream in=conn.getInputStream()) {
+                int limit=32*1024*1024, n;
+                byte[] buf=new byte[32768];
+                while((n=in.read(buf))!=-1) {
+                    if((limit-=n)<0) throw new IOException("APK too large");
+                    out.write(buf,0,n);
+                }
+            }
+        } finally { conn.disconnect(); }
+    }
+
     Bitmap cover(String path) throws IOException {
         if (!path.startsWith("/api/cover/")) return null;
         HttpURLConnection connection = open(path, "image/*", cookie());

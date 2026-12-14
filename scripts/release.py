@@ -35,6 +35,10 @@ def build(destination: Path, apk: Path, update_key: Path | None = None) -> None:
         if path.suffix not in {".tgz", ".png", ".apk", ".ttf"}:
             data = data.replace(b"\r\n", b"\n")
         expected[prefix + "/" + name] = data
+    if update_key and apk.name == "vega-109-android.apk":
+        expected[prefix + "/backend/vega/remote.apk"] = expected[prefix + "/dist/" + apk.name]
+        manifest = prefix + "/packaging/files.txt"
+        expected[manifest] = expected[manifest].rstrip(b"\n") + b"\nbackend/vega/remote.apk\n"
     with target.open("xb") as stream, gzip.GzipFile(fileobj=stream,mode="wb",mtime=0) as gz:
         with tarfile.open(fileobj=gz,mode="w") as tar:
             for name,data in expected.items():

@@ -158,7 +158,7 @@ class BluetoothService:
         return await CommandRunner().run(args, timeout=timeout)
 
     async def start(self) -> None:
-        await self.refresh()
+        # A slow BlueZ adapter must not block HTTP readiness on boot or OTA.
         self._poll_task = asyncio.create_task(self._poll_loop(), name="bluetooth-poll")
 
     async def stop(self) -> None:
@@ -179,10 +179,10 @@ class BluetoothService:
 
     async def _poll_loop(self) -> None:
         while True:
-            await asyncio.sleep(2.0)
             await self.refresh()
             if self.pairing_until and time.time() > self.pairing_until:
                 await self.end_pairing()
+            await asyncio.sleep(2.0)
 
     @staticmethod
     def _query_managed() -> dict:
@@ -190,7 +190,7 @@ class BluetoothService:
             return {}
         bus = dbus.SystemBus()
         manager = bus.get_object("org.bluez", "/")
-        return manager.GetManagedObjects(dbus_interface="org.freedesktop.DBus.ObjectManager")
+        return manager.GetManagedObjects(dbus_interface="org.freedesktop.DBus.ObjectManager",timeout=4)
 
     async def refresh(self) -> None:
         try:

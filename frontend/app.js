@@ -1936,14 +1936,16 @@ async function manage(panel) {
     const stages={pending:"В очереди",download:"Загрузка",verify:"Проверка подписи",trial:"Проверка запуска",installed:"Установлено",failed:"Ошибка обновления",rollback:"Возврат к предыдущей версии",packages:"Проверка зависимостей","rollback-running":"Восстановление файлов"};
     body=`<h3 class="eyebrow">Проигрыватель</h3><p>Установлена Vega ${esc(data.current)}</p>
       ${data.system?"<p>Обновляются сервер, Web и системные службы Vega. Перед установкой остановите музыку.</p>":""}
-      ${data.job?`<p>${esc(stages[data.job.stage]||"Статус неизвестен")} ${esc(data.job.target)}</p>`:""}
+      ${data.job?`<div class="module-job" role="log"><strong>${esc(stages[data.job.stage]||"Статус неизвестен")} · ${esc(data.job.target)}</strong>
+        ${["pending","download","verify","packages","trial","rollback-running"].includes(data.job.stage)?'<progress aria-label="Обновление Vega"></progress><p>Обновляем статус каждые 4 секунды. При перезапуске связь временно пропадёт.</p>':""}
+        ${data.job.stage==="rollback"?"<p>Новая версия не запустилась. Восстановлены прежние файлы.</p>":""}</div>`:""}
       ${data.trusted?"":"<p>Для первого запуска OTA установите подписанный выпуск RC19 с ключом проверки.</p>"}
       <label class="inline-check"><input type="checkbox" id="include-rc"> Включая тестовые версии RC</label>
       ${key("check","Проверить на GitHub")}<div id="release-result"></div>
       ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}
       ${data.history?.length?'<h3 class="eyebrow">История обновлений</h3>'+data.history.map(row=>'<p>'+esc(row.previous)+' → '+esc(row.target)+' · '+esc(new Date(row.time*1000).toLocaleString("ru-RU"))+'</p>').join(""):""}
       ${data.rollback?'<label class="field">Пароль Vega для отката<input id="rollback-password" type="password" autocomplete="current-password"></label>'+key("rollback","Вернуть "+data.rollback):""}
-      <h3 class="eyebrow">Android</h3><p>Первую версию пульта ru.vega109.app установите из <a href="https://github.com/Benya9669/Vega109/releases" target="_blank" rel="noopener noreferrer">выпусков GitHub</a>. Следующие обновления доступны в пульте.</p>`;
+      <h3 class="eyebrow">Android</h3>${data.android?'<a class="button" download href="/api/android/vega-109-android.apk">Скачать пульт с Vega</a>':""}<p>Первую версию пульта ru.vega109.app установите из <a href="https://github.com/Benya9669/Vega109/releases" target="_blank" rel="noopener noreferrer">выпусков GitHub</a>. Следующие обновления доступны в пульте.</p>`;
   } else if (panel==="modules") {
     body=`<p>${data.managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате."}</p>`;
     if(data.job) body='<div class="module-job" aria-live="polite">'+esc(data.job.message)+'</div>'+body;
