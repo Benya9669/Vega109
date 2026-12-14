@@ -282,7 +282,7 @@ def create_app(vega: VegaApp) -> web.Application:
 
     async def yandex_library(request: web.Request) -> web.Response:
         if request.method == "GET":
-            return _json(vega.yandex.snapshot(vega.player.revision))
+            return _json(vega.yandex_snapshot())
         data = await _body(request)
         action = data.get("action")
         if action in ("wave", "play"):
@@ -290,7 +290,7 @@ def create_app(vega: VegaApp) -> web.Application:
         if action == "stopWave":
             vega.yandex.station = None
             vega.notify()
-            return _json(vega.yandex.snapshot(vega.player.revision))
+            return _json(vega.yandex_snapshot())
         if action == "liked":
             return _json(await vega.yandex.liked_ids())
         if action == "history":
@@ -300,10 +300,16 @@ def create_app(vega: VegaApp) -> web.Application:
                 raise MusicError("Некорректная страница")
             result = await asyncio.to_thread(vega.collection.page, (scope,), "history", "", page*100)
             return _json({"items":result["items"], "more":result.get("has_more", False)})
+        if action == "connect":
+            async with vega.ynison.lock:
+                await vega.ynison.configure(data.get("enabled"))
+                return _json(vega.yandex_snapshot())
         if action == "logout":
-            async with vega._control_lock:
-                await vega.player.release_source("yandex","Выполнен выход из Яндекс Музыки")
-                result = await vega.yandex.login(action)
+            async with vega.ynison.lock:
+                await vega.ynison.configure(False)
+                async with vega._control_lock:
+                    await vega.player.release_source("yandex","Выполнен выход из Яндекс Музыки")
+                    result = await vega.yandex.login(action)
         elif action in ("begin","finish"):
             result = await vega.yandex.login(action)
         else:

@@ -3601,7 +3601,7 @@ const ymRoot=$("#view-yandex");
 const ymSections={home:"Главная",likes:"Мне нравится",playlists:"Плейлисты",albums:"Альбомы",
   artists:"Исполнители",chart:"Чарт",history:"Недавние"};
 const ymKinds={track:"Треки",artist:"Исполнители",album:"Альбомы",playlist:"Плейлисты"};
-const ym={generation:0,back:[],request:{},data:{},liked:new Set(),wave:"",busy:false,configured:null};
+const ym={generation:0,back:[],request:{},data:{},liked:new Set(),wave:"",busy:false,configured:null,connect:null};
 const ymApi=body=>api("/api/yandex",body?{method:"POST",body}:undefined);
 const ymButton=(op,label,glyph="",extra="")=>`<button type="button" data-ym="${op}" ${extra}>${glyph?icon(glyph):""}${esc(label)}</button>`;
 const ymIcon=(op,label,glyph,i="")=>ymButton(op,"",glyph,`class="ym-icon" data-i="${i}" aria-label="${esc(label)}" title="${esc(label)}"`);
@@ -3627,7 +3627,26 @@ function ymBanner() {
     ${ymButton("stations","Станции","radio")}${ym.wave?ymButton("stopWave","Без автоподбора"):""}</div></div></section>`;
 }
 
+function ymConnect() {
+  if(!ym.connect) return "";
+  return `<section class="ym-connect">
+    <strong class="ym-kicker">${icon("inputs")} ВЕГА-109 · CONNECT</strong>
+    <h2>Яндекс Музыка Connect</h2>
+    <p>В приложении Яндекс Музыки откройте список устройств и выберите «Вега-109». Нужен тот же аккаунт. Звук идёт напрямую на ЦАП.</p>
+    <div class="ym-line">${ymButton("connect","Connect","","role=\"switch\" aria-label=\"Яндекс Музыка Connect\"")}
+    <span aria-live="polite"></span></div></section>`;
+}
 function syncYandex(status) {
+  if(status.connect) ym.connect=status.connect;
+  const panel=ymRoot.querySelector(".ym-connect");
+  if(panel && ym.connect) {
+    const {enabled,state,message}=ym.connect,button=panel.querySelector("button"),label=panel.querySelector("span");
+    panel.dataset.state=state;
+    button.setAttribute("aria-checked",String(enabled));
+    const caption=enabled?"Выключить Connect":"Включить Connect";
+    if(button.textContent!==caption) button.textContent=caption;
+    if(label.textContent!==message) label.textContent=message;
+  }
   if(ym.configured!==null && !!status.configured!==ym.configured) { openYandex(); return; }
   if(ym.wave!==(status.wave||"")) {
     ym.wave=status.wave||"";
@@ -3665,6 +3684,7 @@ async function openYandex() {
     const data=await ymApi();
     if(id!==ym.generation) return;
     ym.configured=data.configured;
+    ym.connect=data.connect||null;
     ym.wave=data.wave||"";
     if(!data.configured) return ymLogin(data);
     ymRoot.innerHTML=ymHeader()+`<form class="ym-search">${icon("search")}<input type="search" maxlength="200" required
@@ -3713,7 +3733,7 @@ function ymRender() {
   if(!output) return;
   let html="";
   if(home) html=ymBanner()+`<div class="ym-heading"><h2>Мои плейлисты</h2>${ymButton("playlists","Все","chevron")}</div>`;
-  else if(op==="account") html=`<h2>Аккаунт Яндекса</h2><p>Музыка доступна всем авторизованным пультам этой Vega.</p>${ymButton("logout","Выйти из Яндекс Музыки")}`;
+  else if(op==="account") html=ymConnect()+`<h2>Аккаунт Яндекса</h2><p>Музыка доступна всем авторизованным пультам этой Vega.</p>${ymButton("logout","Выйти из Яндекс Музыки")}`;
   else {
     html=`<div class="ym-heading">${q.cover_art?ymArt(q):""}<h2>${esc(q.title||ymSections[op]||"Музыка")}</h2></div>`;
     if(op==="search") html+=`<div class="ym-line ym-filter">${Object.entries(ymKinds).map(([k,v])=>
@@ -3858,6 +3878,9 @@ ymRoot.addEventListener("click",async e=>{
       await ymApi(op==="play"?{action:"play",list:q.action,page:q.page||0,id:q.id,song:t.id,index:i}:
         {action:"wave",station:op==="station"?r.stations[i].id:undefined,artist:op==="byArtist"?q.id:undefined,song:op==="similar"?t.id:undefined});
       if(App.view==="yandex" && generation===ym.generation) showView("now");
+    } else if(op==="connect" && ym.connect) {
+      const updated=await ymApi({action:"connect",enabled:!ym.connect.enabled});
+      if(generation===ym.generation) syncYandex(updated);
     } else if(op==="stopWave") {
       await ymApi({action:op});
       toast("Автоподбор выключен. Треки остались в очереди.");

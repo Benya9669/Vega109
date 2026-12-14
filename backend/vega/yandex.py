@@ -316,6 +316,15 @@ class YandexMusic:
                      duration=max(0,(song.duration_ms or 0)/1000),
                      cover_art="ym-art-"+key if artwork else None).to_json()
 
+    async def connect_tracks(self, numbers: list[str]) -> dict[str, Track]:
+        if not 0 < len(numbers) <= 40 or any(catalogue_id(n) != n or not n for n in numbers):
+            raise MusicError("Некорректные треки Connect")
+        async with self.lock:
+            songs = await self._invoke(lambda: self._session().tracks(list(dict.fromkeys(numbers))))
+            return {catalogue_id(song.id): Track.from_json(self._track(song))
+                    for song in songs if song and catalogue_id(song.id) in numbers
+                    and getattr(song, "available", True) is not False}
+
     async def cover(self, key: str, size: int) -> bytes:
         uri = self.art.get(key)
         if not uri and not key.startswith("card-"):

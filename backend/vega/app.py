@@ -17,6 +17,7 @@ from . import __version__, features, hifi, probe, webdav
 from .oled import Display
 from .radio_directory import Directory
 from .podcasts import Podcasts
+from .ynison import Ynison
 from .yandex import MusicError, Station, YandexMusic
 from .inputs import Inputs, station
 from .listening import Listening, alarm_time, claim_alarm
@@ -118,6 +119,7 @@ class VegaApp:
                 self.inputs.available[receiver] = False
         self.radio_directory = Directory()
         self.yandex = YandexMusic(self.state.dir/"yandex.json",self.state.secret)
+        self.ynison = Ynison(self)
         self.podcasts = Podcasts(self.state.dir / "podcasts.sqlite3")
         self.listening = Listening()
         self._submissions: set[asyncio.Task] = set()
@@ -240,6 +242,7 @@ class VegaApp:
             if self.nextcloud:
                 asyncio.create_task(self._probe_nextcloud(notify=True), name="nc-first-probe")
             self.ready = True
+            self.ynison.start()
             self.notify()
             log.info("Vega services started")
         except Exception as exc:
@@ -249,6 +252,7 @@ class VegaApp:
 
     async def stop(self) -> None:
         self._closing = True
+        await self.ynison.stop()
         for task in (self._station_task, self._health_task, self._source_task, self._probe_task, self._broadcast_task, self._bt_recovery_task, self._index_task):
             if task:
                 task.cancel()
@@ -1459,9 +1463,16 @@ class VegaApp:
         self.notify()
         return self.player.snapshot()
 
+    def yandex_snapshot(self) -> dict:
+        return {**self.yandex.snapshot(self.player.revision), "connect": self.ynison.snapshot()}
+
+    def playback_guard(self) -> tuple:
+        p = self.player
+        return (p.revision, p.index, p.playing, self.active_source, self.arbiter.mode,
+                self.inputs.kind, self.active_dac.uid if self.active_dac else None, self.audio.route_ready)
+
     async def start_yandex(self, data: dict) -> dict:
-        player = self.player
-        guard = (player.revision, player.index, player.playing, self.active_source, self.arbiter.mode)
+        guard = self.playback_guard()
         index = 0
         if data.get("action") == "wave":
             station, tracks = await self.yandex.start_station(data)
@@ -1482,7 +1493,8 @@ class VegaApp:
         return await self.play_tracks(tracks, index, station=station, guard=guard)
 
     async def play_tracks(self, tracks: list[Track], index: int = 0, *,
-                          station: Station | None = None, guard: tuple | None = None) -> dict:
+                          station: Station | None = None, guard: tuple | None = None,
+                          start: float = 0) -> dict:
         if not tracks:
             raise ApiError("Пустой список треков")
         for track in tracks:
@@ -1492,9 +1504,7 @@ class VegaApp:
                 self.webdav.resolve(track.id)
         async with self._control_lock, self._library_transition(tracks[max(0, min(index, len(tracks) - 1))]):
             if station:
-                p = self.player
-                if (station.scope != self.yandex.scope or
-                        guard != (p.revision, p.index, p.playing, self.active_source, self.arbiter.mode)):
+                if station.scope != self.yandex.scope or guard != self.playback_guard():
                     raise MusicError("Источник или очередь изменились. Повторите запуск.")
             await self._prepare_user_playback()
             self.yandex.station = None
@@ -1503,7 +1513,7 @@ class VegaApp:
                     await self.player.set_shuffle(False)
                 if self.player.repeat != "off":
                     await self.player.set_repeat("off")
-            ok = await self.player.play_tracks(tracks, index, autoplay=True)
+            ok = await self.player.play_tracks(tracks, index, autoplay=True, start=start)
             if ok and station and (station.seed or station.continuation):
                 station.revision = self.player.revision
                 self.yandex.station = station
@@ -1808,7 +1818,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
-            "yandex": self.yandex.snapshot(self.player.revision) if self.config.enabled("yandex") else {"enabled":False},
+            "yandex": self.yandex_snapshot() if self.config.enabled("yandex") else {"enabled":False},
             "interruption": {
                 "available": continue_available,
                 "reason": (interruption or {}).get("reason"),
@@ -2216,7 +2226,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
-            "yandex": self.yandex.snapshot(self.player.revision) if self.config.enabled("yandex") else {"enabled":False},
+            "yandex": self.yandex_snapshot() if self.config.enabled("yandex") else {"enabled":False},
             "queue": {"length": len(self.player.queue), "revision": self.player.revision},
             "notices": self._silence_notices(),
         }

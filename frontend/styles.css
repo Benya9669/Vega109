@@ -1426,6 +1426,17 @@ input,select { accent-color:var(--amber); }
 .ym-heading h2 { flex:1; }
 .ym-heading .ym-cover { width:76px; }
 .ym-top { margin-bottom:18px; }
+.ym-connect {
+  max-width:660px; margin:18px 0 30px; padding:clamp(16px,3vw,26px);
+  border:1px solid #455655; border-radius:10px; background:linear-gradient(115deg,#203334,#1c2226 85%);
+}
+.ym-connect strong { display:flex; gap:9px; align-items:center; margin-bottom:12px; }
+.ym-connect svg { width:20px; height:20px; }
+.ym-connect .ym-line { margin:18px 0 0; gap:14px; }
+.ym-connect span { flex:1 1 200px; font-size:14px; color:#b9c9cc; }
+.ym-connect:is([data-state=ready],[data-state=selected],[data-state=active]) span { color:#a6fff1; }
+.ym-connect:is([data-state=retry],[data-state=waiting],[data-state=auth]) span { color:#ffdaa4; }
+#view-yandex .ym-connect button[aria-checked=false] { background:#ffda8c; color:#231d14; border-color:#ffe8b7; }
 .ym-search { background:#101416; border:1px solid #475257; border-radius:6px; padding:4px 4px 4px 14px; color:#b6c4c7; }
 .ym-search:focus-within { border-color:var(--amber); }
 .ym-search input,.ym-create input { flex:1; min-width:0; font:inherit; color:var(--text); }

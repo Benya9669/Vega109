@@ -99,6 +99,7 @@ DEFAULT_STATE: dict[str, Any] = {
         "auto_resume_nextcloud": True,
         "source_mode": "auto",
         "volume": 40,
+        "ynison": False,
         "max_volume": 100,
         "controller": {"scope": "off", "digest": ""},
         "index_hours": 0,

@@ -31,6 +31,9 @@ final class YandexPanel {
     private final ArrayDeque<Page> stack=new ArrayDeque<>();
     private Page page=new Page("home","Главная");
     private boolean busy,connected,loadingAccount;
+    private JSONObject connect;
+    private TextView connectStatus;
+    private Button connectButton;
     private int generation;
     private String wave="",current="";
 
@@ -68,6 +71,7 @@ final class YandexPanel {
         if(!a.moduleEnabled("yandex")) { a.leaveYandex(); return; }
         if(!music.has("wave")) return;
         if(!loadingAccount && music.optBoolean("configured")!=connected) { loadAccount(); return; }
+        if(music.has("connect")) syncConnect(music.optJSONObject("connect"));
         String next=music.optString("wave","");
         if(!next.equals(wave)) {
             wave=next;
@@ -168,6 +172,7 @@ final class YandexPanel {
     private void account(JSONObject data) {
         loadingAccount=false;
         connected=data.optBoolean("configured");
+        connect=data.optJSONObject("connect");
         stack.clear();
         liked.clear();
         wave=data.optString("wave","");
@@ -284,7 +289,49 @@ final class YandexPanel {
         stack.push(page);
         visit(next);
     }
+    private void syncConnect(JSONObject state) {
+        connect=state;
+        if(state==null || connectButton==null) return;
+        boolean on=state.optBoolean("enabled");
+        String label=state.optString("message");
+        if(label.contentEquals(connectStatus.getText()) && connectButton.isSelected()==on) return;
+        connectStatus.setText(label);
+        String status=state.optString("state");
+        connectStatus.setTextColor(("retry".equals(status)||"waiting".equals(status)||"auth".equals(status))
+                ?0xffffdaa4:on?0xffa6fff1:0xffb9c9cc);
+        connectButton.setText(on?"Выключить Connect":"Включить Connect");
+        connectButton.setSelected(on);
+        connectButton.setTextColor(on?METAL:0xff231d14);
+        connectButton.setBackground(RemoteChrome.round(a,on?0xff242b2e:0xffffda8c,5,on?0xff495154:0xffffe8b7));
+    }
+    private void connectCard() {
+        LinearLayout card=a.column();
+        card.setBackground(RemoteChrome.round(a,0xff203032,10,0xff455655));
+        int pad=a.dp(16);
+        card.setPadding(pad,pad,pad,pad);
+        TextView tag=a.text("ВЕГА-109 · CONNECT",11,true);
+        tag.setTextColor(0xffa0e3db);
+        tag.setLetterSpacing(0.13f);
+        card.addView(tag);
+        gap(card,10);
+        card.addView(a.text("Яндекс Музыка Connect",21,true));
+        gap(card,10);
+        card.addView(a.text("В приложении Яндекс Музыки откройте список устройств и выберите «Вега-109». Нужен тот же аккаунт. Звук идёт напрямую на ЦАП.",14,false));
+        gap(card,14);
+        connectButton=key("Connect",()->send(API,json("action","connect","enabled",!connect.optBoolean("enabled")),
+                r->syncConnect(r.optJSONObject("connect"))));
+        card.addView(connectButton);
+        gap(card,10);
+        connectStatus=a.text("",14,false);
+        connectStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        card.addView(connectStatus);
+        results.addView(card);
+        gap(results,20);
+        syncConnect(connect);
+    }
     private void visit(Page next) {
+        connectButton=null;
+        connectStatus=null;
         int ticket=++generation;
         page=next;
         for(int i=0;i<TABS.length;i++) select((Button)tabs.getChildAt(i*2),TABS[i].equals(page.action));
@@ -297,6 +344,7 @@ final class YandexPanel {
                 err->{if(ticket==generation) home(json(),ticket,err);});
         } else if("account".equals(page.action)) {
             info("");
+            if(connect!=null) connectCard();
             heading(page.title,null);
             results.addView(a.text("Музыка доступна всем авторизованным пультам этой Vega.",14,false));
             gap(results,12);

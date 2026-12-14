@@ -729,7 +729,8 @@ class PlaybackEngine:
         await self._save(force=True)
         return await self._load_current(autoplay=autoplay, start=self.position)
 
-    async def play_tracks(self, tracks: list[Track], start_index: int = 0, *, autoplay: bool = True) -> bool:
+    async def play_tracks(self, tracks: list[Track], start_index: int = 0, *, autoplay: bool = True,
+                          start: float = 0) -> bool:
         self.cancel_retry()
         tracks = [t for t in tracks if t.id]
         if not tracks:
@@ -738,7 +739,7 @@ class PlaybackEngine:
         self.queue = tracks
         self._reset_audio_info()
         self.index = max(0, min(len(tracks) - 1, int(start_index)))
-        self.position = self._start_position()
+        self.position = start if start > 0 else self._start_position()
         self.loaded = False
         self._rebuild_shuffle()
         self._persist_queue()
