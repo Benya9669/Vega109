@@ -1,12 +1,18 @@
 name: Vega
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -14,20 +20,96 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: |
+      - name: Verify server, installer and remote
+        run: |
           python -m pip install pytest aiohttp mutagen pillow
-          python -m compileall -q backend packaging/panel.py scripts
+          python -m compileall -q backend packaging scripts
           python -m pytest
           node --check frontend/app.js
           node --check frontend/sw.js
-          for file in install.sh uninstall.sh android/build.sh packaging/armbian/customize-image.sh; do bash -n "$file"; done
-      - name: Test build with a disposable signing key
+          for file in install.sh uninstall.sh packaging/install-modules.sh scripts/vega-ldac android/build.sh packaging/armbian/customize-image.sh; do bash -n "$file"; done
+          bash install.sh --check --offline --modules=all
+      - name: Build test packages with a disposable Android key
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0"
           export VEGA_ANDROID_KEYSTORE="$RUNNER_TEMP/ci.jks"
           export VEGA_ANDROID_STORE_PASSWORD="$(openssl rand -hex 24)"
           bash android/build.sh
-          python scripts/release.py --apk dist/vega-109-android.apk
-          python scripts/bundle.py dist/vega-*.tar.gz
-          cd dist
+          mkdir -p out
+          cp dist/vega-109-android.apk out/
+          python scripts/release.py --out out --apk out/vega-109-android.apk
+          python scripts/bundle.py out/vega-*.tar.gz --out out
+          cd out
+          sha256sum vega-109-android.apk > vega-109-android.apk.sha256
           sha256sum -c *.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vega-test-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    environment: release
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check release tag and SDK
+        run: |
+          version=$(PYTHONPATH=backend python -c "import vega; print(vega.__version__)")
+          test "$GITHUB_REF_NAME" = "v$version"
+          grep -Fq "android:versionName=\"$version\"" android/AndroidManifest.xml
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0"
+      - name: Sign release APK
+        env:
+          STORE: ${{ secrets.VEGA_ANDROID_KEYSTORE_BASE64 }}
+          VEGA_ANDROID_STORE_PASSWORD: ${{ secrets.VEGA_ANDROID_STORE_PASSWORD }}
+          VEGA_ANDROID_KEY_PASSWORD: ${{ secrets.VEGA_ANDROID_KEY_PASSWORD }}
+          VEGA_ANDROID_KEY_ALIAS: ${{ secrets.VEGA_ANDROID_KEY_ALIAS }}
+        run: |
+          umask 077
+          export VEGA_ANDROID_KEYSTORE="$RUNNER_TEMP/release.jks"
+          trap 'unlink "$VEGA_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$VEGA_ANDROID_KEYSTORE"
+          test -s "$VEGA_ANDROID_KEYSTORE" && test -n "$VEGA_ANDROID_STORE_PASSWORD" || exit 1
+          bash android/build.sh
+      - name: Package server, installer and Armbian overlay
+        run: |
+          mkdir -p out
+          cp dist/vega-109-android.apk out/
+          python scripts/release.py --out out --apk out/vega-109-android.apk
+          python scripts/bundle.py out/vega-*.tar.gz --out out
+          cd out
+          sha256sum vega-109-android.apk > vega-109-android.apk.sha256
+          sha256sum -c *.sha256
+      - name: Sign update with Ed25519
+        env:
+          SIGN_KEY: ${{ secrets.VEGA_UPDATE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          payload="out/vega-${GITHUB_REF_NAME#v}.tar.gz"
+          printf '%s\n' "$SIGN_KEY" | openssl pkeyutl -sign -inkey /dev/stdin -rawin -in "$payload" -out "$payload.sig"
+          test "$(stat -c %s "$payload.sig")" = 64
+          printf '%s\n' "$SIGN_KEY" | openssl pkey -pubout > out/vega-update.pub
+          openssl pkeyutl -verify -pubin -inkey out/vega-update.pub -rawin -in "$payload" -sigfile "$payload.sig"
+      - name: Publish signed assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ $GITHUB_REF_NAME == *-rc* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" out/*
