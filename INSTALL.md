@@ -428,9 +428,14 @@ python scripts/vega-pcm-check --check capture.wav --bits 16 --rate 44100
 После проверки выполните команды. Пакет разворачивает файлы в
 /usr/lib/vega-installer. Службы и настройки меняет отдельная команда vega-install.
 
+В RC19 GitHub заменил `~` на точку в имени файла. Команда ниже проверяет
+хеш по фактическому имени. Версия внутри пакета остаётся `1.0.0~rc19`.
+
 ```bash
-DEB=vega-installer_1.0.0~rc19_arm64.deb
-sha256sum -c "$DEB.sha256" &&
+DEB=vega-installer_1.0.0.rc19_arm64.deb
+if [ ! -f "$DEB" ]; then DEB=vega-installer_1.0.0~rc19_arm64.deb; fi
+read -r digest _ < "$DEB.sha256" &&
+  printf '%s  %s\n' "$digest" "$DEB" | sha256sum -c - &&
   sudo apt install --reinstall "./$DEB" &&
   sudo vega-install --check &&
   sudo vega-install

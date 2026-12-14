@@ -41,7 +41,8 @@ def unpack(archive: Path, work: Path) -> Path:
 
 def deb(root: Path, out: Path) -> Path:
     version = root.name[5:].replace("-rc","~rc")
-    target = out / f"vega-installer_{version}_arm64.deb"
+    # GitHub replaces ~ in asset names. Keep Debian's pre-release ordering in control.
+    target = out / f"vega-installer_{version.replace('~', '.')}_arm64.deb"
     if target.exists():
         raise FileExistsError(target)
     stage = root.parent/"package"
