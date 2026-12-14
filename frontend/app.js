@@ -2126,11 +2126,11 @@ async function manage(panel) {
 }
 
 const settingsGroups = [
-  ["Первый запуск", [["guide","diagnostic","Быстрая настройка"]]],
-  ["Звук", [["dac","usb","USB-ЦАП"],["hifi","hifi","Hi-Fi"],["eq","eq","Эквалайзер"]]],
-  ["Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["yandex","cloud","Яндекс Музыка"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
-  ["Интерфейс", [["display","display","Экран плеера"]]],
-  ["Система", [["modules","inputs","Модули"],["updates","link","Обновления"],["system","diagnostic","Система и копии"],["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
+  ["device", "Первый запуск", [["guide","diagnostic","Быстрая настройка"]]],
+  ["device", "Звук", [["dac","usb","USB-ЦАП"],["hifi","hifi","Hi-Fi"],["eq","eq","Эквалайзер"]]],
+  ["sources", "Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["yandex","cloud","Яндекс Музыка"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
+  ["device", "Интерфейс", [["display","display","Экран плеера"]]],
+  ["system", "Система", [["modules","inputs","Модули"],["updates","link","Обновления"],["system","diagnostic","Система и копии"],["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
 ];
 
 function setupGuide() {
@@ -2170,11 +2170,18 @@ function settingsIndex(s) {
     modules:"Выбор источников и служб",updates:"Версия и выпуски GitHub",system:"Настройки звука и перезапуск",
     access:"Пароль и выход",integrations:"Home Assistant и индексация",diagnostics:"Состояние и отчёт",
   };
-  return `<nav id="settings-index" aria-label="Разделы настроек">${settingsGroups.map(([group,items])=>`
-    <div><h2 class="eyebrow">${group}</h2><div class="setting-list">${items.filter(([id])=>moduleEnabled(id)&&(id!=="webdav"||s.webdav)).map(([id,glyph,label])=>`
+  const columns = {device:[], sources:[], system:[]};
+  for (const [column, group, items] of settingsGroups) {
+    const visible = items.filter(([id]) => moduleEnabled(id) && (id !== "webdav" || s.webdav));
+    if (!visible.length) continue;
+    columns[column].push(`<div><h2 class="eyebrow">${group}</h2><div class="setting-list">${visible.map(([id,glyph,label])=>`
       <button class="setting-row" data-action="${id==="yandex"?"yandex":id==="music"?"music-open":["modules","system","updates"].includes(id)?"manage":"settings-open"}" data-panel="${id}">
         <span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${esc(hints[id])}</small></span>${icon("chevron")}
-      </button>`).join("")}</div></div>`).join("")}</nav>`;
+      </button>`).join("")}</div></div>`);
+  }
+  return `<nav id="settings-index" aria-label="Разделы настроек">${Object.entries(columns)
+    .filter(([,groups]) => groups.length)
+    .map(([name,groups]) => `<div class="settings-column settings-${name}">${groups.join("")}</div>`).join("")}</nav>`;
 }
 
 function openPanel(id, focus=true) {
