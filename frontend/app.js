@@ -1933,13 +1933,15 @@ async function manage(panel) {
   const key=(op,label,disabled=false)=>`<button class="button" data-manage="${op}" ${disabled?"disabled":""}>${esc(label)}</button>`;
   let body="",latest="",plan=null;
   if (updates) {
-    const stages={pending:"В очереди",download:"Загрузка",verify:"Проверка подписи",trial:"Проверка запуска",installed:"Установлено",failed:"Ошибка обновления",rollback:"Возврат к предыдущей версии"};
-    body=`<p>Установлена Vega ${esc(data.current)}</p>
+    const stages={pending:"В очереди",download:"Загрузка",verify:"Проверка подписи",trial:"Проверка запуска",installed:"Установлено",failed:"Ошибка обновления",rollback:"Возврат к предыдущей версии",packages:"Проверка зависимостей","rollback-running":"Восстановление файлов"};
+    body=`<h3 class="eyebrow">Проигрыватель</h3><p>Установлена Vega ${esc(data.current)}</p>
+      ${data.system?"<p>Обновляются сервер, Web и системные службы Vega. Перед установкой остановите музыку.</p>":""}
       ${data.job?`<p>${esc(stages[data.job.stage]||"Статус неизвестен")} ${esc(data.job.target)}</p>`:""}
-      ${data.trusted?"":"<p>Для установки нужен доверенный ключ на плате.</p>"}
+      ${data.trusted?"":"<p>Для первого запуска OTA установите подписанный выпуск RC19 с ключом проверки.</p>"}
       <label class="inline-check"><input type="checkbox" id="include-rc"> Включая тестовые версии RC</label>
       ${key("check","Проверить на GitHub")}<div id="release-result"></div>
-      ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}`;
+      ${data.local?key("local","Установить локальный пакет"):""}${key("refresh","Обновить статус")}
+      <h3 class="eyebrow">Android</h3><p>Первую версию пульта ru.vega109.app установите из <a href="https://github.com/Benya9669/Vega109/releases" target="_blank" rel="noopener noreferrer">выпусков GitHub</a>. Следующие обновления доступны в пульте.</p>`;
   } else if (panel==="modules") {
     body=`<p>${data.managed?"Остановите воспроизведение перед применением. Vega перезапустится. Настройки и очередь сохранятся.":"Для управления выполните полную установку RC18 на плате."}</p>`;
     if(data.job) body='<div class="module-job" aria-live="polite">'+esc(data.job.message)+'</div>'+body;
@@ -1977,7 +1979,7 @@ async function manage(panel) {
         field.checked?"Включится после применения":"Выключится после применения";
       d.querySelector("[data-manage=save]").disabled=!Object.keys(changes()).length;
     }
-    if(updates) $("#release-result").replaceChildren();
+    if(updates && event.target.id==="include-rc") $("#release-result").replaceChildren();
   };
   d.onclick=async event=>{
     const button=event.target.closest("[data-manage]");
@@ -2023,7 +2025,8 @@ async function manage(panel) {
         const release=await api("/api/update",{method:"POST",body:{action:"check",testing}});
         if(testing!==$("#include-rc").checked) return;
         latest=release.latest;
-        result.innerHTML=latest?key("install","Установить "+latest,!release.trusted):"Новых подписанных версий нет";
+        result.innerHTML=latest?(release.system?'<label class="field">Пароль Vega<input id="ota-password" type="password" autocomplete="current-password"></label>':"")+
+          key("install","Установить "+latest,!release.trusted):"Новых подписанных версий нет";
         return;
       }
       if(op==="export") {
@@ -2042,9 +2045,18 @@ async function manage(panel) {
         if(!file||file.size>262144) throw new Error("Выберите JSON до 256 КБ");
         path="/api/preferences"; request=JSON.parse(await file.text());
       }
-      if(updates) { path="/api/update"; request=op==="local"?{}:{action:"install",version:latest}; }
+      if(updates) {
+        path="/api/update"; request=op==="local"?{}:{action:"install",version:latest};
+        const password=$("#ota-password");
+        if(op==="install" && password) {
+          if(!password.value) throw new Error("Введите пароль Vega");
+          request={action:"system",version:latest,password:password.value};
+          password.value="";
+        }
+      }
       if(!window.confirm(button.textContent+"?"+(power?"":" Служба Vega перезапустится."))) return;
       await api(path,{method:"POST",body:request});
+      if(updates && d.open && button.isConnected) return await manage(panel);
       d.close();
       toast(updates?"Проверяйте статус в разделе «Обновления».":power?"Команда отправлена":"Настройки приняты. Vega перезапускается.");
     } catch(e) {
@@ -2053,6 +2065,24 @@ async function manage(panel) {
     } finally { button.disabled=false; }
   };
   let timer;
+  if(updates && data.job?.system && ["pending","download","verify","packages","trial","rollback-running"].includes(data.job.stage)) {
+    const refresh=async()=>{
+      if(!d.open||!message.isConnected) return;
+      try {
+        const state=await api("/api/update");
+        if(!d.open||!message.isConnected) return;
+        if(state.job?.stage!==data.job.stage) {
+          if(state.job?.stage==="installed" && state.current!==App.snapshot.version) {
+            location.reload();
+            return;
+          }
+          return await manage(panel);
+        }
+      } catch { message.textContent="Ожидаем подключения к Vega…"; }
+      timer=setTimeout(refresh,4000);
+    };
+    timer=setTimeout(refresh,4000);
+  }
   if(panel==="modules" && data.job?.busy) {
     const poll=async()=>{
       if(!d.open||!message.isConnected) return;

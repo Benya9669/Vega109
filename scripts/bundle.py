@@ -29,6 +29,10 @@ def unpack(archive: Path, work: Path) -> Path:
     root = work / prefix
     manifest = set((root/"packaging/files.txt").read_text().splitlines())
     actual = {name.split("/",1)[1] for name in seen}
+    if "packaging/vega-update.pub" in actual:
+        if hashlib.sha256((root/"packaging/vega-update.pub").read_bytes()).hexdigest() != (root/"packaging/ota.sha256").read_text().split()[0]:
+            raise ValueError("Wrong OTA key")
+        actual.remove("packaging/vega-update.pub")
     if not manifest <= actual or len(actual-manifest) != 1 or not re.fullmatch(
             r"dist/vega-[a-zA-Z0-9.-]+\.apk", next(iter(actual-manifest))):
         raise ValueError("Wrong installer contents")

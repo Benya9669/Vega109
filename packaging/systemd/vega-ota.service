@@ -1,0 +1,12 @@
+[Unit]
+Description=Install and test a signed Vega system release
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=VEGA_PORT=8080
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/vega-ota.py apply
+ExecStopPost=/usr/bin/python3 -IB /usr/local/lib/vega-ota.py finish
+TimeoutStartSec=infinity
+PrivateTmp=yes
+UMask=0022

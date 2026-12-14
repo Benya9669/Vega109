@@ -1,4 +1,4 @@
-"""Opt-in, unprivileged update of frontend and backend only."""
+"""Release discovery, system OTA status and legacy unprivileged app updates."""
 import json
 import os
 from pathlib import Path
@@ -15,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from . import __version__
 from .state import atomic_write
 
+OTA_KEY = Path("/etc/vega/ota.pub")
+OTA_JOB = Path("/run/vega-ota-job.json")
 KEY = Path("/etc/vega-update.pub")
 ARCHIVE = Path("/opt/vega/update.tar.gz")
 SIGNATURE = Path("/opt/vega/update.tar.gz.sig")
@@ -86,7 +88,7 @@ def releases(testing: bool) -> dict:
     if not isinstance(data, list):
         raise ValueError("Invalid release list")
     return {"current": __version__, "latest": select_release(data, __version__, testing),
-            "trusted": KEY.is_file(), "local": provisioned(), "testing": testing}
+            "trusted": OTA_KEY.is_file() or KEY.is_file(), "system": OTA_KEY.is_file(), "local": provisioned(), "testing": testing}
 
 
 def progress(stage: str, target: str = "") -> None:
@@ -95,12 +97,18 @@ def progress(stage: str, target: str = "") -> None:
 
 
 def status() -> dict:
-    result = {"current": __version__, "trusted": KEY.is_file(), "local": provisioned()}
+    result = {"current": __version__, "trusted": OTA_KEY.is_file() or KEY.is_file(), "system": OTA_KEY.is_file(), "local": provisioned()}
     try:
         job = json.loads((STATE / "update-status.json").read_text())
         result["job"] = {k: job[k] for k in ("stage", "target", "time")}
     except (OSError, ValueError, KeyError, TypeError):
         result["job"] = None
+    try:
+        job = json.loads(OTA_JOB.read_text())
+        if job.get("system") and (not result["job"] or job["time"] >= result["job"]["time"]):
+            result["job"] = {k:job[k] for k in ("stage","target","time","system")}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        pass
     return result
 
 

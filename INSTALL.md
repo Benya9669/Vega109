@@ -1,13 +1,33 @@
-# Установка Vega 1.0.0-rc18
+# Установка Vega 1.0.0-rc19
 
 Vega устанавливается на Orange Pi Zero 2W с 64-битным Armbian Minimal на
 Debian 13 (Trixie). Для установки нужны подключение платы к сети, SSH-доступ
 и учётная запись с `sudo`. Подключите USB-ЦАП к плате.
 
-## Выбор модулей
+<a id="ota"></a>
 
-Для RC18 берите архив и SHA-256 из одного комплекта. Локальная сборка
-расположена в `dist/rc18-panel`. В `dist/tui` остался предыдущий установщик RC17.
+## Переход на подписанные обновления
+
+1. Сохраните резервную копию по шагу 1 ниже. С [GitHub Releases](https://github.com/Benya9669/Vega109/releases/tag/v1.0.0-rc19)
+   возьмите `vega-1.0.0-rc19.tar.gz`, одноимённые `.sha256` и `.sig` и
+   `install-board.ps1`. Поместите их рядом. Для запуска из репозитория
+   положите файлы в `dist/rc19`. Сборки из Actions используют тестовый ключ.
+2. Один раз выполните [полную установку](#быстрый-запуск-из-windows)
+   с доступом по SSH. На плате нужны OpenSSL 3 и tar. Флаг `-KeepModules`
+   сохранит выбор модулей. Проверьте версию через `/api/health`.
+3. Установите [APK](https://github.com/Benya9669/Vega109/releases/download/v1.0.0-rc19/vega-109-android.apk)
+   на телефон и войдите в Vega. Пакет `ru.vega109.app` устанавливается рядом
+   с прежними пакетами. Для следующих версий используйте тот же пульт.
+4. Для следующего выпуска откройте **Настройки → Обновления** в Web или Android.
+   Включите RC для предварительных версий. Нажмите «Проверить на GitHub»,
+   остановите воспроизведение и подтвердите установку паролем Vega.
+   Дождитесь перезапуска, заново откройте раздел и проверьте номер версии.
+   Для обновления телефона нажмите «Проверить обновления пульта» в Android
+   и подтвердите установку в системном окне. Обновления запускаются по запросу.
+
+[Состав обновления и восстановление](INTEGRATIONS.md#обновление-приложения).
+
+## Выбор модулей
 
 В интерактивной SSH-сессии запустите `sudo ./install.sh`. Нужен терминал
 от 54×21. Для просмотра без установки используйте `sudo ./install.sh --check --tui`.
@@ -75,9 +95,9 @@ AirPlay и DLNA и существующие конфигурации панел�
 после его отключения Vega использует режим «Авто». Для повторного включения
 модуля верните отметку и запустите установку.
 
-## Панель управления RC18
+## Панель управления
 
-С RC17 и ранней сборки RC18 нужно один раз запустить полный установщик **RC18 Panel**.
+Для перехода с RC17 или RC18 один раз запустите полный установщик RC19.
 Он разместит локальный комплект для установки модулей и службу systemd.
 При обновлении проверьте предложенный TUI выбор. Список установленных компонентов
 лежит в `/etc/vega/modules.conf`. Отдельный список выключенных компонентов
@@ -150,13 +170,13 @@ Web-процесс работает без sudo. Помощник принима
 powershell.exe -NoProfile -File .\scripts\install-board.ps1 -Board benya@192.168.1.50
 ```
 
-Скрипт проверит SHA-256 и наличие комплекта Panel, создаст отдельный каталог
-на плате, передаст архив, повторит проверку и откроет TUI через SSH.
+Скрипт проверит SHA-256 и состав архива, создаст отдельный каталог
+на плате, передаст архив, проверит Ed25519 и откроет TUI через SSH.
 Проверьте ключ хоста при первом подключении. Пароль sudo вводится только
 в терминале платы. Используйте `-CheckOnly` для локальной проверки без SSH
 или `-KeepModules` для обновления без меню с сохранённым набором модулей.
-Из распакованного артефакта Actions запустите `.\install-board.ps1` рядом с
-архивом и SHA-256. После завершения откройте веб-пульт и раздел «Модули».
+Если файлы получены напрямую из Releases, запустите `.\install-board.ps1` рядом с
+архивом и файлами SHA-256 и подписи. После завершения откройте веб-пульт и раздел «Модули».
 Если предпочитаете вручную создать резервную копию перед установкой,
 воспользуйтесь шагами 1 и 2 ниже.
 
@@ -167,9 +187,9 @@ powershell.exe -NoProfile -File .\scripts\install-board.ps1 -Board benya@192.168
 
 ```powershell
 $Board = "benya@192.168.1.50"
-$Release = "E:\Repos\OrangePlay\dist\rc18-panel"
+$Release = "E:\Repos\OrangePlay\dist\rc19"
 ssh $Board 'mkdir -p ~/vega-tui'
-scp "$Release\vega-1.0.0-rc18.tar.gz" "$Release\vega-1.0.0-rc18.tar.gz.sha256" "${Board}:~/vega-tui/"
+scp "$Release\vega-1.0.0-rc19.tar.gz" "$Release\vega-1.0.0-rc19.tar.gz.sha256" "$Release\vega-1.0.0-rc19.tar.gz.sig" "${Board}:~/vega-tui/"
 ssh $Board
 ```
 
@@ -177,7 +197,7 @@ ssh $Board
 состояния и сопряжений в закрытом каталоге на плате.
 
 ```bash
-backup=$(sudo mktemp -d /var/backups/vega-before-1.0.0-rc18.XXXXXX)
+backup=$(sudo mktemp -d /var/backups/vega-before-1.0.0-rc19.XXXXXX)
 sudo tar -C /var/lib -czf "$backup/state.tar.gz" vega
 if sudo test -d /var/lib/bluetooth; then
   sudo tar -C /var/lib -czf "$backup/bluetooth.tar.gz" bluetooth
@@ -190,13 +210,16 @@ fi
 ## 2. Установите или обновите Vega
 
 В SSH-сессии последовательно выполните команды. Переходите к распаковке
-после сообщения `vega-1.0.0-rc18.tar.gz: OK`.
+после сообщения `vega-1.0.0-rc19.tar.gz: OK`.
 
 ```bash
 cd ~/vega-tui &&
-  sha256sum -c vega-1.0.0-rc18.tar.gz.sha256 &&
-  tar -xzf vega-1.0.0-rc18.tar.gz &&
-  cd vega-1.0.0-rc18 &&
+  sha256sum -c vega-1.0.0-rc19.tar.gz.sha256 &&
+  tar -xOf vega-1.0.0-rc19.tar.gz vega-1.0.0-rc19/packaging/vega-update.pub > verification.pub &&
+  echo '73e84b54d8f3139c03e8dced5056ef5ffdceba7bd1e636b95f97cb3950aff108  verification.pub' | sha256sum -c - &&
+  openssl pkeyutl -verify -rawin -pubin -inkey verification.pub -sigfile vega-1.0.0-rc19.tar.gz.sig -in vega-1.0.0-rc19.tar.gz &&
+  tar -xzf vega-1.0.0-rc19.tar.gz &&
+  cd vega-1.0.0-rc19 &&
   sudo ./install.sh --tui
 ```
 
@@ -218,7 +241,7 @@ sudo vega-status
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-Ожидаемый результат API — `{"ok":true,"version":"1.0.0-rc18"}`. Установщик
+Ожидаемый результат API — `{"ok":true,"version":"1.0.0-rc19"}`. Установщик
 перезапускает аудиосервисы и сохраняет настройки, очередь и сопряжения.
 Порт подхватывается из установленного юнита. Для явного выбора передайте
 значения в `VEGA_PORT` и `VEGA_BT_NAME`. Если нужны аудиослужбы обычных
@@ -406,7 +429,7 @@ python scripts/vega-pcm-check --check capture.wav --bits 16 --rate 44100
 /usr/lib/vega-installer. Службы и настройки меняет отдельная команда vega-install.
 
 ```bash
-DEB=vega-installer_1.0.0~rc18_arm64.deb
+DEB=vega-installer_1.0.0~rc19_arm64.deb
 sha256sum -c "$DEB.sha256" &&
   sudo apt install --reinstall "./$DEB" &&
   sudo vega-install --check &&
@@ -425,15 +448,15 @@ sudo vega-status
 3.12+, dpkg-deb, готовая сборка Android и пакет LDAC из dist.
 
 ```bash
-python3 scripts/release.py --apk dist/rc18-panel/vega-1.0.0-rc18-panel-lab.apk --out out
+python3 scripts/release.py --apk dist/vega-109-android.apk --out out
 python3 scripts/bundle.py out/vega-*.tar.gz --out out
 ```
 
-## Кандидат 1.0.0-rc18
+## Кандидат 1.0.0-rc19
 
 Для этого комплекта достаточно одного полного обновления по шагам 1 и 2.
 Устанавливать промежуточные версии не нужно. Для этой сборки используйте
-`vega-1.0.0-rc18.tar.gz`.
+`vega-1.0.0-rc19.tar.gz`.
 Ограничения и длительный тест описаны в [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ### Проверка RC17
@@ -722,21 +745,12 @@ SBC XQ — режим кодирования SBC, его выбор на при�
 
 ## 3. Установите Android-пульт
 
-Для обложек и управления кодеками установите сервер RC17 и обновите пульт. Серверы RC3 и RC4
-не передают текущую позицию. Поиск по mDNS в Android RC17 работает и с RC3.
-Нативный пульт совместим и с Vega RC1. Чтобы мобильный браузер
-использовал те же шрифты, установите на плату архив RC17 по шагам 1 и 2,
-затем перезагрузите страницу. На телефоне установите
-[Vega RC18](dist/rc18-panel/vega-1.0.0-rc18-panel-lab.apk) из каталога `dist`. У этой
-тестовой сборки отдельная подпись и пакет `eu.vega109.rc18.panel`. Она ставится
-рядом с прежним пультом и требует отдельного входа. Прежний пульт можно
-оставить на телефоне. Будущий релизный APK будет обновлять основной пульт.
-
-Скопируйте APK на телефон и откройте его. Если используете ADB с уже
-подключённым телефоном, выполните на компьютере
+Установите [Vega RC19](https://github.com/Benya9669/Vega109/releases/download/v1.0.0-rc19/vega-109-android.apk) на телефон.
+При переходе на `ru.vega109.app` войдите заново. Для установки через ADB
+с уже подключённым телефоном из корня проекта выполните
 
 ```powershell
-adb install "E:\Repos\OrangePlay\dist\rc18-panel\vega-1.0.0-rc18-panel-lab.apk"
+adb install "dist\rc19\vega-109-android.apk"
 ```
 
 Подключите телефон к той же сети, нажмите «Найти Вегу в сети» или введите
@@ -811,7 +825,7 @@ apt-get --simulate install -t trixie-backports \
 Для версии 1.6.9 выполните следующие команды на плате.
 
 ```bash
-cd ~/vega-1.0.0-rc18
+cd ~/vega-1.0.0-rc19
 sudo apt-get install binutils
 tar -xzf dist/vega-ldac-pipewire-1.6.9-arm64.tgz
 sudo vega-ldac enable ./vega-ldac-pipewire-1.6.9-arm64

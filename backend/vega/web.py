@@ -878,12 +878,21 @@ def create_app(vega: VegaApp) -> web.Application:
     def require_idle():
         job = upgrade.status()["job"] or {}
         if (update_lock.locked() or (features.installation() or {}).get("busy") or
-                (job.get("stage") in ("pending","download","verify","trial") and time.time()-job["time"] < 300)):
+                (job.get("stage") in ("pending","download","verify","packages","trial","rollback-running") and (job.get("system") or time.time()-job["time"] < 300))):
             raise ApiError("Дождитесь завершения текущей операции", 409)
         if vega.player.playing or vega.inputs.kind or vega._bt_streaming or vega._testing:
             raise ApiError("Остановите воспроизведение перед изменением системы",409)
         if vega._index_task and not vega._index_task.done():
             raise ApiError("Дождитесь окончания индексации",409)
+
+    def confirm_password(request, data):
+        ip = request.remote or "unknown"
+        if not vega.auth.login_allowed(ip):
+            raise ApiError("Подождите минуту",429)
+        if not vega.auth.check_password(str(data.get("password") or "")):
+            vega.auth.note_failure(ip)
+            raise ApiError("Подтвердите пароль Vega",403)
+        vega.auth.note_success(ip)
 
     async def module_settings(request: web.Request) -> web.Response:
         if request.method == "GET":
@@ -906,13 +915,7 @@ def create_app(vega: VegaApp) -> web.Application:
                 raise ApiError("Сначала откройте план установки",409)
         require_idle()
         if action in ("reboot","poweroff","install"):
-            ip = request.remote or "unknown"
-            if not vega.auth.login_allowed(ip):
-                raise ApiError("Подождите минуту",429)
-            if not vega.auth.check_password(str(data.get("password") or "")):
-                vega.auth.note_failure(ip)
-                raise ApiError("Подтвердите пароль Vega",403)
-            vega.auth.note_success(ip)
+            confirm_password(request,data)
         payload = {"action":action}
         if action == "install":
             payload.update(module=module,ticket=data["ticket"])
@@ -978,26 +981,38 @@ def create_app(vega: VegaApp) -> web.Application:
                 return _json(await asyncio.to_thread(upgrade.releases, data.get("testing") is True))
             except (OSError, ValueError, TypeError):
                 raise ApiError("Не удалось проверить выпуски на GitHub. Проверьте сеть и повторите позже.", 502)
-        if action not in ("install", "local"):
+        if action not in ("install", "local", "system"):
             raise ApiError("Неизвестная команда обновления")
         if update_lock.locked():
             raise ApiError("Обновление уже запускается", 409)
         target = ""
-        if action == "install":
+        if action in ("install","system"):
             target = data.get("version")
             if not isinstance(target, str) or not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?",target):
                 raise ApiError("Неверная версия")
             if upgrade.version(target) <= upgrade.version(__version__):
                 raise ApiError("Эта версия уже установлена или устарела", 409)
-            if not upgrade.KEY.is_file():
+            if action == "system":
+                if not upgrade.OTA_KEY.is_file():
+                    raise ApiError("Сначала установите подписанную версию Vega с ключом OTA",409)
+                confirm_password(request,data)
+            elif not upgrade.KEY.is_file():
                 raise ApiError("Установите доверенный ключ /etc/vega-update.pub", 409)
         elif not upgrade.provisioned():
             raise ApiError("На плате нет пакета, подписи или доверенного ключа", 409)
         require_idle()
         async with update_lock:
             job = upgrade.status()["job"] or {}
-            if job.get("stage") in ("pending","download","verify","trial") and time.time()-job["time"] < 300:
+            if job.get("stage") in ("pending","download","verify","packages","trial","rollback-running") and (job.get("system") or time.time()-job["time"] < 300):
                 raise ApiError("Обновление уже выполняется", 409)
+            if action == "system":
+                await vega.state.flush()
+                if vega.state.unsaved:
+                    raise ApiError("Не удалось сохранить состояние и очередь",503)
+                try:
+                    return _json(await features.control({"action":"ota","version":target}),202)
+                except ValueError as exc:
+                    raise ApiError(str(exc),409) from exc
             upgrade.atomic_write(upgrade.STATE/"update-request", target)
             upgrade.progress("pending", target)
             process = await asyncio.create_subprocess_exec(

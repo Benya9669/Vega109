@@ -40,6 +40,8 @@ def test_android_remote_controls_packaged():
     android = "{http://schemas.android.com/apk/res/android}"
     manifest = ElementTree.parse(ROOT / "android/AndroidManifest.xml")
     files = set((ROOT / "packaging/files.txt").read_text("utf8").splitlines())
+    assert manifest.getroot().get("package") == "ru.vega109.app"
+    assert manifest.find(f".//receiver[@{android}name='eu.vega109.app.AppUpdate$Result']").get(android+"exported") == "false"
     tile = manifest.find(f".//service[@{android}name='eu.vega109.app.RemoteTile']")
     assert tile.get(android+"permission") == "android.permission.BIND_QUICK_SETTINGS_TILE"
     assert manifest.find(f".//activity[@{android}name='eu.vega109.app.ControlsTest']") is None
@@ -99,7 +101,7 @@ def test_native_transport_and_navigation_icons_match_web():
 
 
 @pytest.mark.skipif(not shutil.which("javac") or not shutil.which("java"), reason="requires JDK")
-@pytest.mark.parametrize("name", ["DiscoveryAddress", "SharedUrl"])
+@pytest.mark.parametrize("name", ["DiscoveryAddress", "SharedUrl", "ReleaseVersion"])
 def test_native_helpers(tmp_path, name):
     subprocess.run(["javac", "--release", "11", "-encoding", "UTF-8", "-d", str(tmp_path),
                     f"android/src/eu/vega109/app/{name}.java",

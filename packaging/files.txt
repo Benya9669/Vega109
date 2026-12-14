@@ -18,6 +18,7 @@ android/README.md
 android/build.sh
 android/tests/DiscoveryAddressTest.java
 android/tests/SharedUrlTest.java
+android/tests/ReleaseVersionTest.java
 android/tests/ControlsTest.java
 android/tests/build-controls.sh
 android/res/drawable/nav_home.xml
@@ -71,6 +72,8 @@ android/res/xml/widget_large_info.xml
 android/src/eu/vega109/app/AmbientScreen.java
 android/src/eu/vega109/app/BiometricLogin.java
 android/src/eu/vega109/app/ConsolePanel.java
+android/src/eu/vega109/app/AppUpdate.java
+android/src/eu/vega109/app/ReleaseVersion.java
 android/src/eu/vega109/app/DeviceScreen.java
 android/src/eu/vega109/app/DiscoveryAddress.java
 android/src/eu/vega109/app/LevelPanel.java
@@ -116,6 +119,7 @@ backend/tests/test_sidecar.py
 backend/tests/test_smb.py
 backend/tests/test_usb.py
 backend/tests/test_sources.py
+backend/tests/test_ota.py
 backend/tests/test_web.py
 backend/tests/test_webdav.py
 backend/vega/__init__.py
@@ -173,6 +177,12 @@ frontend/sw.js
 hardware/vega-su109/README.md
 install.sh
 packaging/app-abi
+packaging/system-abi
+packaging/ota.sha256
+packaging/android-signer.sha256
+packaging/ota.py
+packaging/systemd/vega-ota.service
+packaging/systemd/vega-ota-recover.service
 packaging/armbian/README.md
 packaging/armbian/customize-image.sh
 packaging/avahi/vega.service

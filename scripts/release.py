@@ -11,7 +11,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(destination: Path, apk: Path) -> None:
+def build(destination: Path, apk: Path, update_key: Path | None = None) -> None:
     version = re.search(r'__version__ = "([0-9.]+(?:-rc[0-9]+)?)"', (ROOT / "backend/vega/__init__.py").read_text("utf8"))
     prefix = "vega-" + version[1]
     destination.mkdir(parents=True, exist_ok=True)
@@ -21,6 +21,11 @@ def build(destination: Path, apk: Path) -> None:
     files["dist/" + apk.name] = apk
     if len(files) != len(inputs)+1 or apk.suffix != ".apk":
         raise ValueError("Check file list and APK")
+    if update_key:
+        pin = (ROOT / "packaging/ota.sha256").read_text().split()[0]
+        if hashlib.sha256(update_key.read_bytes()).hexdigest() != pin:
+            raise ValueError("Wrong OTA verification key")
+        files["packaging/vega-update.pub"] = update_key
     expected = {}
     for name, path in sorted(files.items()):
         if path.is_symlink() or ".." in Path(name).parts or Path(name).is_absolute() or path.suffix in {
@@ -51,5 +56,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out",type=Path,default=ROOT / "dist")
     parser.add_argument("--apk",type=Path,required=True)
+    parser.add_argument("--update-key", type=Path)
     args = parser.parse_args()
-    build(args.out,args.apk)
+    build(args.out,args.apk,args.update_key)

@@ -139,7 +139,8 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 fi
 
-for file in packaging/add-module.sh packaging/module-setup.sh packaging/systemd/vega-add-module.service \
+for file in packaging/ota.py packaging/ota.sha256 packaging/system-abi packaging/systemd/vega-ota.service \
+            packaging/systemd/vega-ota-recover.service packaging/add-module.sh packaging/module-setup.sh packaging/systemd/vega-add-module.service \
             packaging/systemd/vega-bt-agent.service packaging/systemd/vega-smb-mount.service \
             packaging/systemd/vega-smb-mount.path packaging/wireplumber/99-vega.conf packaging/avahi/vega.service \
             packaging/control.py packaging/systemd/vega-control.socket packaging/systemd/vega-control@.service \
@@ -153,6 +154,16 @@ done
 # shellcheck source=packaging/install-modules.sh
 source "$ROOT/packaging/install-modules.sh"
 source "$ROOT/packaging/module-setup.sh"
+if [[ -f $ROOT/packaging/vega-update.pub ]]; then
+  (cd "$ROOT/packaging" && sha256sum --status -c ota.sha256) ||
+    { warn "Ключ OTA не соответствует сборке"; exit 1; }
+  if [[ -e /etc/vega/ota.pub ]] && ! cmp -s /etc/vega/ota.pub "$ROOT/packaging/vega-update.pub"; then
+    warn "На плате закреплён другой ключ OTA. Замена отменена."
+    exit 1
+  fi
+else
+  warn "Сборка без ключа OTA. Для первой установки используйте подписанный выпуск GitHub."
+fi
 read_modules
 if [[ $ui == --tui || ( $ui == auto && $CHECK == 0 && $OFFLINE == 0 && -z $module_request && -t 0 && -t 1 ) ]]; then
   if [[ ! -t 0 || ! -t 1 || $OFFLINE == 1 ]]; then
@@ -320,6 +331,13 @@ elif [[ -f /etc/vega/keep-system-airplay ]]; then
   mv -f /etc/vega/keep-system-airplay /etc/vega/keep-system-airplay.disabled
 fi
 install -m 0644 "$ROOT/packaging/control.py" /opt/vega/control.py
+install -D -m 0644 "$ROOT/packaging/ota.py" /usr/local/lib/vega-ota.py
+install -m 0644 "$ROOT"/packaging/systemd/vega-ota{,-recover}.service /etc/systemd/system/
+sed -i "s/VEGA_PORT=8080/VEGA_PORT=$PORT/" /etc/systemd/system/vega-ota.service
+sed -i "s/@VEGA_UID@/$(id -u vega)/" /etc/systemd/system/vega-ota-recover.service
+if [[ -f $ROOT/packaging/vega-update.pub ]]; then
+  install -m 0644 "$ROOT/packaging/vega-update.pub" /etc/vega/ota.pub
+fi
 install -m 0644 "$ROOT/packaging/systemd/vega-control.socket" "$ROOT/packaging/systemd/vega-control@.service" /etc/systemd/system/
 if [[ ! -e /etc/vega/disabled.conf ]]; then
   printf 'VEGA_DISABLED=\n' > /etc/vega/disabled.conf
@@ -423,6 +441,7 @@ fi
 if [[ $OFFLINE -eq 0 ]]; then
   log "Запускаем системные службы"
   step "Перечитывание конфигурации systemd" systemctl daemon-reload
+  step "Восстановление Vega после прерванного обновления" systemctl enable vega-ota-recover.service
   step "Локальное управление модулями" systemctl enable --now vega-control.socket
   step "Проверка RTKit через системную шину D-Bus" runuser -u vega -- \
     busctl --system --timeout=8s get-property org.freedesktop.RealtimeKit1 \
@@ -496,7 +515,7 @@ if [[ $OFFLINE -eq 0 ]]; then
   fi
 else
   log "Включаем автозапуск Vega, PipeWire и выбранных модулей в образе"
-  systemctl --root=/ enable vega-control.socket
+  systemctl --root=/ enable vega-control.socket vega-ota-recover.service
   # Offline image build: enable units without a running systemd, create the
   # linger marker and user-level wants symlinks for the first boot.
   if (( ${#vega_units[@]} )); then

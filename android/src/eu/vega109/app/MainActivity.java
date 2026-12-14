@@ -455,6 +455,9 @@ public final class MainActivity extends Activity {
         status.setTextColor(BLUE);
         form.addView(new View(this),-1,dp(10));
         form.addView(button("Найти Вегу в сети", () -> discover(url, status)));
+        form.addView(new View(this),-1,dp(10));
+        AppUpdate update=new AppUpdate(this);
+        form.addView(button("Обновить пульт · "+update.version(),()->update.check(update.version().contains("-rc"))));
         form.addView(new View(this), -1, dp(10));
         form.addView(status);
         savedPlayers(form,url);

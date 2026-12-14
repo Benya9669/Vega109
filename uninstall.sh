@@ -26,6 +26,8 @@ if id vega >/dev/null 2>&1; then
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_VEGA/bus" \
     systemctl --user disable --now vega-panel.service vega-mqtt.service vega.service 2>/dev/null || true
 fi
+systemctl disable vega-ota-recover.service 2>/dev/null || true
+rm -f /etc/systemd/system/vega-ota.service /etc/systemd/system/vega-ota-recover.service /usr/local/lib/vega-ota.py /run/vega-ota-job.json
 systemctl disable --now vega-control.socket 2>/dev/null || true
 rm -f /etc/systemd/system/vega-control.socket /etc/systemd/system/vega-control@.service \
   /etc/systemd/system/vega-add-module.service /run/vega-module-job.json

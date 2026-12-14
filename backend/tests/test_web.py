@@ -155,6 +155,18 @@ async def _run(tmp_path: Path):
         assert (await client.get("/fonts/unknown.ttf")).status == 404
         assert (await client.post("/api/update", headers=headers, json={})).status == 409
         from unittest.mock import AsyncMock, patch
+        ota = {"action":"system","version":"1.99.0"}
+        with patch("vega.upgrade.OTA_KEY", ROOT / "packaging/ota.sha256"), patch(
+                "vega.features.control", AsyncMock(return_value={"ok":True})) as control:
+            assert (await client.post("/api/update",json=ota)).status == 403
+            assert (await client.post("/api/update",headers=headers,json=ota)).status == 403
+            with patch.object(vega.auth,"check_password",return_value=True):
+                ota["password"] = "ignored"
+                vega._testing = True
+                assert (await client.post("/api/update",headers=headers,json=ota)).status == 409
+                vega._testing = False
+                assert (await client.post("/api/update",headers=headers,json=ota)).status == 202
+                control.assert_awaited_once_with({"action":"ota","version":"1.99.0"})
         modules = await (await client.get("/api/modules")).json()
         rows = {r["id"]:r for r in modules["items"]}
         assert rows["nextcloud"]["installed"] and rows["tidal"]["pending"]

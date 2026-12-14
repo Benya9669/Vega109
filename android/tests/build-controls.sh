@@ -16,7 +16,7 @@ import secrets
 manifest=Path(sys.argv[1]).read_text(encoding="utf-8")
 package="eu.vega109.tests.p"+secrets.token_hex(4)
 print("Test component",package+"/eu.vega109.app.ControlsTest")
-manifest=manifest.replace('package="eu.vega109.app"', 'package="'+package+'"')
+manifest=manifest.replace('package="ru.vega109.app"', 'package="'+package+'"')
 manifest=manifest.replace('android:name=".MainActivity"', 'android:name="eu.vega109.app.MainActivity"')
 manifest=manifest.replace('</application>', '<activity android:name="eu.vega109.app.ControlsTest" android:exported="true" /></application>')
 Path(sys.argv[2]).write_text(manifest,encoding="utf-8")

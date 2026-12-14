@@ -73,6 +73,7 @@ jobs:
           version=$(PYTHONPATH=backend python -c "import vega; print(vega.__version__)")
           test "$GITHUB_REF_NAME" = "v$version"
           grep -Fq "android:versionName=\"$version\"" android/AndroidManifest.xml
+          grep -Fq 'package="ru.vega109.app"' android/AndroidManifest.xml
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0"
       - name: Sign release APK
         env:
@@ -87,11 +88,19 @@ jobs:
           printf '%s' "$STORE" | base64 -d > "$VEGA_ANDROID_KEYSTORE"
           test -s "$VEGA_ANDROID_KEYSTORE" && test -n "$VEGA_ANDROID_STORE_PASSWORD" || exit 1
           bash android/build.sh
-      - name: Package server, installer and Armbian overlay
+          signer=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/vega-109-android.apk | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          test "$signer" = "$(cat packaging/android-signer.sha256)"
+      - name: Prepare pinned OTA verifier
+        env:
+          SIGN_KEY: ${{ secrets.VEGA_UPDATE_PRIVATE_KEY }}
         run: |
           mkdir -p out
+          printf '%s\n' "$SIGN_KEY" | openssl pkey -pubout > out/vega-update.pub
+          (cd out && sha256sum -c ../packaging/ota.sha256)
+      - name: Package server, installer and Armbian overlay
+        run: |
           cp dist/vega-109-android.apk scripts/install-board.ps1 out/
-          python scripts/release.py --out out --apk out/vega-109-android.apk
+          python scripts/release.py --out out --apk out/vega-109-android.apk --update-key out/vega-update.pub
           python scripts/bundle.py out/vega-*.tar.gz --out out
           cd out
           sha256sum vega-109-android.apk > vega-109-android.apk.sha256
@@ -104,7 +113,6 @@ jobs:
           payload="out/vega-${GITHUB_REF_NAME#v}.tar.gz"
           printf '%s\n' "$SIGN_KEY" | openssl pkeyutl -sign -inkey /dev/stdin -rawin -in "$payload" -out "$payload.sig"
           test "$(stat -c %s "$payload.sig")" = 64
-          printf '%s\n' "$SIGN_KEY" | openssl pkey -pubout > out/vega-update.pub
           openssl pkeyutl -verify -pubin -inkey out/vega-update.pub -rawin -in "$payload" -sigfile "$payload.sig"
       - name: Publish signed assets
         env:

@@ -1,0 +1,16 @@
+[Unit]
+Description=Restore Vega after interrupted installation
+ConditionPathExists=/var/lib/vega-ota/trial.json
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+Before=user@@VEGA_UID@.service vega-control.socket vega-bt-agent.service vega-smb-mount.path vega-smb-mount.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/vega-ota.py recover
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

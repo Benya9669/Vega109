@@ -384,11 +384,13 @@ final class ConsolePanel {
     }
 
     private void updates(JSONObject data) {
+        section("Проигрыватель");
         note("Установлена Vega "+data.optString("current"));
+        if(data.optBoolean("system")) note("Обновляются сервер, Web и системные службы Vega. Остановите музыку перед установкой.");
         JSONObject job=data.optJSONObject("job");
         if(job!=null) {
-            String[] stages={"pending","download","verify","trial","installed","failed","rollback"};
-            String[] names={"В очереди","Загрузка","Проверка подписи","Проверка запуска","Установлено","Ошибка обновления","Возврат к предыдущей версии"};
+            String[] stages={"pending","download","verify","trial","installed","failed","rollback","packages","rollback-running"};
+            String[] names={"В очереди","Загрузка","Проверка подписи","Проверка запуска","Установлено","Ошибка обновления","Возврат к предыдущей версии","Проверка зависимостей","Восстановление файлов"};
             for(int i=0;i<stages.length;i++) if(stages[i].equals(job.optString("stage"))) note(names[i]+" "+job.optString("target"));
         }
         if(!data.optBoolean("trusted")) note("Для установки нужен доверенный ключ на плате.");
@@ -397,10 +399,27 @@ final class ConsolePanel {
             String latest=r.optString("latest","");
             if(latest.isEmpty() || !r.optBoolean("trusted"))
                 Toast.makeText(a,latest.isEmpty()?"Новых подписанных версий нет":"Доступна Vega "+latest,Toast.LENGTH_LONG).show();
+            else if(r.optBoolean("system")) {
+                EditText password=a.field("Пароль Vega");
+                password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                password.setSaveEnabled(false);
+                new AlertDialog.Builder(a).setTitle("Обновить Vega до "+latest+"?")
+                    .setMessage("Плата проверит подпись, обновит компоненты Vega и перезапустит службы.")
+                    .setView(password).setNegativeButton("Отмена",null)
+                    .setPositiveButton("Установить",(d,k)->{
+                        JSONObject req=json("action","system","version",latest,"password",password.getText().toString());
+                        password.setText("");
+                        a.post("/api/update",req,reply->{dialog.dismiss();manage("Обновления");},a::notifyError);
+                    }).show();
+            }
             else confirm("Установить Vega "+latest+" и перезапустить службу?","/api/update",json("action","install","version",latest));
         },a::notifyError));
         if(data.optBoolean("local")) key("Установить локальный пакет",()->confirm("Проверить подпись и обновить Vega?","/api/update",json()));
         key("Обновить статус",()->{ if(dialog!=null) dialog.dismiss(); manage("Обновления"); });
+        AppUpdate android=new AppUpdate(a);
+        section("Android");
+        note("Пульт "+android.version()+" · "+a.getPackageName());
+        key("Проверить обновления пульта",()->android.check(rc.isChecked()));
     }
 
     private void system(JSONObject data) {

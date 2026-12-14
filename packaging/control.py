@@ -116,6 +116,7 @@ def configure(request: dict) -> dict:
 
 KIT = Path("/opt/vega/modules/packaging/add-module.sh")
 JOB = Path("/run/vega-module-job.json")
+OTA_JOB = Path("/run/vega-ota-job.json")
 LOCK = Path("/run/vega-control.lock")
 INSTALLABLE = OPTIONAL | {"spotify"}
 ACTIVE = {"pending", "refresh", "packages", "setup", "restart"}
@@ -236,6 +237,22 @@ def execute(request: dict) -> dict:
         raise ValueError("Ожидается команда Vega")
     if job().get("stage") in ACTIVE:
         raise ValueError("Дождитесь окончания установки")
+    if OTA_JOB.exists() and json.loads(OTA_JOB.read_text()).get("stage") in (
+            "pending","download","verify","packages","trial","rollback-running"):
+        raise ValueError("Дождитесь завершения обновления")
+    if request.get("action") == "ota":
+        target = request.get("version")
+        if (not isinstance(target,str) or not re.fullmatch(r"1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?",target)
+                or not (ETC/"ota.pub").is_file()):
+            raise ValueError("Проверьте версию и ключ OTA")
+        info = {"stage":"pending","target":target,"time":int(time.time()),"system":True}
+        atomic_file(OTA_JOB,json.dumps(info))
+        try:
+            command("systemctl","--no-block","start","vega-ota.service")
+        except (OSError,subprocess.SubprocessError):
+            atomic_file(OTA_JOB,json.dumps({**info,"stage":"failed"}))
+            raise
+        return {"ok":True,"started":True}
     if request.get("action") == "plan":
         return plan(request.get("module"))
     if request.get("action") == "install":
