@@ -33,6 +33,8 @@ def test_minimal_install_does_not_use_previously_enabled_modules(monkeypatch, tm
         await app.start_services()
         try:
             assert app.ready
+            await app._source_tick_locked(force=True)
+            assert app.arbiter.mode == "auto" and app.state.settings["source_mode"] == "bluetooth"
             assert not app.snapshot()["modules"]["smb"]
             with pytest.raises(ApiError, match="SMB"):
                 app.index_library("smb")

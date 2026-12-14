@@ -181,8 +181,24 @@ def bt_app(tmp_path):
     app.active_dac = UsbDac("dac", 7, "usb", "DAC")
     app.bluetooth.devices = [{"connected": True}]
     app.bluetooth.transport_active = True
+    app.audio.route_ready = True
     app.audio.runner = BluetoothRunner()
     return app
+
+
+def test_bt_stream_waits_for_confirmed_output(tmp_path):
+    async def run():
+        app = bt_app(tmp_path)
+        app.audio.runner.stream(101)
+        app.audio.route_ready = False
+        await app._source_tick()
+        assert app.active_source == "none"
+        assert app.audio.runner.commands == [["31", "1"]]
+        app.audio.route_ready = True
+        await app._source_tick()
+        assert app.active_source == "bluetooth"
+        assert app.audio.runner.commands[-1] == ["31", "0"]
+    asyncio.run(run())
 
 
 def test_remote_seek_notifies_without_changing_route(tmp_path):

@@ -242,3 +242,32 @@ def test_bt_retry_rechecks_live_state_before_disconnect(tmp_path, pause_before_r
             app.bluetooth.disconnect.assert_awaited_once_with("A")
         await app.state.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("name,ready", [("vega_eq",True), ("usb",False), (None,False)])
+def test_eq_route_rejects_reused_graph_id(tmp_path, name, ready):
+    async def run():
+        import json
+        audio = VegaApp(AppConfig(str(tmp_path), str(tmp_path / "cache"), ".")).audio
+        audio.eq_active = audio.route_ready = True
+        audio.eq_node_id = 39
+        nodes = [] if not name else [{"id":39, "type":"PipeWire:Interface:Node",
+                                      "info":{"props":{"node.name":name}}}]
+        audio.runner.run = AsyncMock(return_value=(0,json.dumps(nodes),""))
+        await audio._graph()
+        audio.runner.run.assert_awaited_once()
+        assert audio.route_ready is ready and audio.eq_active is ready
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("gain,mute,ready", [(1,0,False),(0,1,False),(0,0,True)])
+def test_reconnected_dac_must_accept_gain_before_unmute(tmp_path, gain, mute, ready):
+    async def run():
+        audio = VegaApp(AppConfig(str(tmp_path), str(tmp_path/"cache"), ".")).audio
+        audio.active = UsbDac("one",7,"usb","DAC")
+        audio.route_ready = True
+        audio.runner.run = AsyncMock(side_effect=[(1,"",""),(gain,"",""),(mute,"","")])
+        assert await audio.apply_volume() is ready
+        assert audio.route_ready is ready
+        assert audio.runner.run.await_args.args[0] == ["wpctl","set-mute","7","1" if gain else "0"]
+    asyncio.run(run())

@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import runpy
+import stat
 import struct
 import wave
 
@@ -77,13 +78,13 @@ def test_room_impulse_is_bounded_and_stereo(tmp_path, monkeypatch):
     write(16000)
     original = Path.stat
     def owned(p, *args, **kwargs):
-        stat = original(p,*args,**kwargs)
+        result = original(p,*args,**kwargs)
         if p == path:
-            items=list(stat)
-            items[3]=0
-            items[0] &= ~0o022
+            items=list(result)
+            items[stat.ST_UID]=0
+            items[stat.ST_MODE] &= ~0o022
             return os.stat_result(items)
-        return stat
+        return result
     monkeypatch.setattr(Path,"stat",owned)
     assert hifi.room_impulse(path)==str(path)
     config=hifi.filter_config(hifi.options({"mode":"parametric"}),"dac",room=str(path))

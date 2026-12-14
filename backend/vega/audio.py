@@ -314,7 +314,14 @@ class PipeWireAudio:
             self.bluetooth_nodes = {}
             self._graph_payload = None
             return None
-        if self._peq and self._peq.returncode is not None and self.eq_active:
+        # A graph rebuild can remove the filter or reuse its numeric ID while
+        # the filter process is still alive. Validate it in this same dump.
+        missing_eq = self.eq_active and self.eq_node_id is not None and isinstance(payload, list) and not any(
+            isinstance(obj, dict) and obj.get("type") == "PipeWire:Interface:Node"
+            and obj.get("id") == self.eq_node_id
+            and ((obj.get("info") or {}).get("props") or {}).get("node.name") == EQ_SINK
+            for obj in payload)
+        if missing_eq or (self._peq and self._peq.returncode is not None and self.eq_active):
             self.route_ready = False
             self.eq_active = False
         self._graph_payload = payload
@@ -725,7 +732,9 @@ class PipeWireAudio:
             return self.output_state()
         if dac is None:
             self.silent_node_id = node_id
-        await self.apply_volume(dac.node_id if dac is not None else node_id)
+        if not await self.apply_volume(dac.node_id if dac is not None else node_id):
+            log.warning("Cannot apply volume or mute to selected output")
+            return self.output_state()
         self.route_ready = await self.move_streams(sink_name, skip_eq=bool(dac and self.eq_active))
         return self.output_state()
 
@@ -808,18 +817,21 @@ class PipeWireAudio:
             if self.equalizer_error == "Не удалось изменить тонкомпенсацию":
                 self.equalizer_error = None
 
-    async def apply_volume(self, node_id: Optional[int] = None) -> None:
+    async def apply_volume(self, node_id: Optional[int] = None) -> bool:
         async with self._volume_lock:
-            await self._set_volume(node_id)
+            ok = await self._set_volume(node_id)
+            if not ok:
+                self.route_ready = False
+            return ok
 
-    async def _set_volume(self, node_id: Optional[int]) -> None:
+    async def _set_volume(self, node_id: Optional[int]) -> bool:
         if node_id is None:
             if self.active is not None:
                 node_id = self.active.node_id
             else:
                 node_id = await self.ensure_silent_sink()
         if node_id is None:
-            return
+            return False
         volume = self.volume_percent()
         muted = bool(self.state.settings.get("muted", False))
         cfg = hifi.options(self.state.settings.get("hifi", {}))
@@ -831,9 +843,15 @@ class PipeWireAudio:
                 ["pactl", "set-sink-volume", self.active.node_name, f"{left}%", f"{right}%"], timeout=8)
             applied = code == 0
         if not applied:
-            await self.runner.run(["wpctl", "set-volume", str(node_id), f"{volume}%"], timeout=8)
-        await self.runner.run(["wpctl", "set-mute", str(node_id), "1" if muted else "0"], timeout=8)
+            code, _, _ = await self.runner.run(["wpctl", "set-volume", str(node_id), f"{volume}%"], timeout=8)
+            applied = code == 0
+        # Never unmute a reconnected device at an unknown hardware volume.
+        mute_code, _, _ = await self.runner.run(
+            ["wpctl", "set-mute", str(node_id), "1" if muted or not applied else "0"], timeout=8)
+        if not applied or mute_code:
+            return False
         await self._update_loudness(cfg, volume)
+        return True
 
     async def move_streams(self, sink_name: str, *, skip_eq: bool = False) -> bool:
         code, out, _ = await self.runner.run(

@@ -1130,6 +1130,8 @@ class VegaApp:
             self.notify()
 
     def _bluetooth_streaming(self, snap: Optional[dict] = None) -> bool:
+        if not self.config.enabled("bluetooth"):
+            return False
         snap = snap or self.bluetooth.snapshot()
         if not snap.get("connected"):
             return False
@@ -1144,6 +1146,8 @@ class VegaApp:
 
     async def _sync_bluetooth_mute(self, muted: bool, *, force: bool = False) -> None:
         """Apply the arbiter's choice once per stream, including late arrivals."""
+        if not self.config.enabled("bluetooth"):
+            return
         now = time.monotonic()
         retry = bool(self._bt_mute_retry_at) and now >= self._bt_mute_retry_at
         if force or muted != self._bt_muted or retry:
@@ -1163,14 +1167,18 @@ class VegaApp:
             await self._source_tick_locked(force=force)
 
     async def _source_tick_locked(self, force: bool = False) -> None:
-        if self.arbiter.mode != str(self.state.settings.get("source_mode", "auto")):
-            self.arbiter.set_mode(str(self.state.settings.get("source_mode", "auto")))
+        mode = str(self.state.settings.get("source_mode", "auto"))
+        suspended = mode == "bluetooth" and not self.config.enabled("bluetooth")
+        if suspended:
+            mode = "auto"
+        if self.arbiter.mode != mode:
+            self.arbiter.set_mode(mode)
         await self._sleep_if_due()
         if self.inputs.finished:
             self.inputs.error = self.inputs.error or "Приёмник завершил работу. Проверьте пакеты и занятые порты."
             await self.inputs.stop()
             self.notify()
-        if self.inputs.kind and not self.active_dac:
+        if self.inputs.kind and (not self.active_dac or not self.audio.route_ready):
             await self.inputs.stop()
         if self.inputs.kind and self.active_dac:
             self._bt_streaming = self._bluetooth_streaming()
@@ -1186,7 +1194,7 @@ class VegaApp:
         current = self.player.current
         data = ArbitrationInput(
             mode=self.arbiter.mode,
-            dac_present=self.active_dac is not None,
+            dac_present=self.active_dac is not None and self.audio.route_ready,
             bt_connected=bt_connected,
             bt_streaming=bt_streaming,
             nc_playing=self.player.playing,
@@ -1250,7 +1258,7 @@ class VegaApp:
         if bt_sig != self._bt_sig:
             self._bt_sig = bt_sig
             changed = True
-        if self.arbiter.mode != self.state.settings.get("source_mode", "auto"):
+        if not suspended and self.arbiter.mode != self.state.settings.get("source_mode", "auto"):
             self.state.settings["source_mode"] = self.arbiter.mode
             self.state.touch()
             changed = True
@@ -1259,7 +1267,7 @@ class VegaApp:
 
     def _require_bluetooth(self) -> None:
         if not self.config.enabled("bluetooth"):
-            raise ApiError("Модуль Bluetooth отключён в установщике Vega", 409)
+            raise ApiError("Bluetooth отключён. Проверьте раздел «Модули»", 409)
 
     async def set_source_mode(self, mode: str) -> dict:
         if mode == "bluetooth":
