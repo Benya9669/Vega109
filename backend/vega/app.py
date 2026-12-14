@@ -17,7 +17,7 @@ from . import __version__, features, hifi, probe, webdav
 from .oled import Display
 from .radio_directory import Directory
 from .podcasts import Podcasts
-from .yandex import YandexMusic
+from .yandex import MusicError, Station, YandexMusic
 from .inputs import Inputs, station
 from .listening import Listening, alarm_time, claim_alarm
 from .audio import EQ_SINK, EQ_FREQS, EQ_GAIN_MAX, EQ_GAIN_MIN, FORMAT_ALSA, RATES, PipeWireAudio
@@ -185,6 +185,7 @@ class VegaApp:
         self._index_task: asyncio.Task | None = None
         self.index_status = ""
         self._last_song: Track | None = None
+        self._station_task: asyncio.Task | None = None
         self._mpv_retry = 0.0
         self.watchdog = BluetoothWatchdog()
         self.output_watchdog = BluetoothWatchdog()
@@ -248,7 +249,7 @@ class VegaApp:
 
     async def stop(self) -> None:
         self._closing = True
-        for task in (self._health_task, self._source_task, self._probe_task, self._broadcast_task, self._bt_recovery_task, self._index_task):
+        for task in (self._station_task, self._health_task, self._source_task, self._probe_task, self._broadcast_task, self._bt_recovery_task, self._index_task):
             if task:
                 task.cancel()
                 try:
@@ -1117,7 +1118,58 @@ class VegaApp:
             except Exception as exc:
                 log.warning("source loop: %s", redact(exc))
 
+    def _station_tick(self) -> None:
+        station, player = self.yandex.station, self.player
+        if not station:
+            return
+        if player.revision != station.revision or player.shuffle or station.scope != self.yandex.scope:
+            self.yandex.station = None
+            self.notify()
+            return
+        if not player.playing or not player.current or self._closing:
+            return
+        if station.last is player.current:
+            station.position = player.position
+        if self._station_task and not self._station_task.done():
+            return
+        refill = len(player.queue)-player.index <= 3 and time.monotonic() >= station.retry
+        if refill or (station.seed and station.last is not player.current):
+            self._station_task = asyncio.create_task(self._station_step(station, refill))
+
+    async def _station_step(self, station: Station, refill: bool) -> None:
+        player = self.player
+        def valid():
+            return (not self._closing and self.yandex.station is station and not player.shuffle
+                    and player.revision == station.revision)
+        try:
+            if not valid() or not player.playing:
+                return
+            song = player.current
+            if station.seed and song and station.last is not song:
+                previous, seconds = station.last, station.position
+                station.last, station.position = song, player.position
+                await self.yandex.feedback(station, previous, seconds, song)
+            if not refill or not valid() or not player.playing:
+                return
+            tracks = await self.yandex.refill(station, player.queue)
+            async with self._control_lock:
+                if not valid():
+                    return
+                if station.seed:
+                    player.extend_station(tracks)
+                else:
+                    await player.add(tracks)
+                    if not station.continuation:
+                        self.yandex.station = None
+                station.revision = player.revision
+                self.notify()
+        except Exception as exc:
+            station.retry = time.monotonic()+15
+            log.warning("Yandex queue update failed (%s)", type(exc).__name__)
+            self.notify()
+
     async def _maintain_player(self) -> None:
+        self._station_tick()
         player = self.player
         if player.playing and player.current and player.current is not self._last_song:
             song = player.current
@@ -1407,7 +1459,30 @@ class VegaApp:
         self.notify()
         return self.player.snapshot()
 
-    async def play_tracks(self, tracks: list[Track], index: int = 0) -> dict:
+    async def start_yandex(self, data: dict) -> dict:
+        player = self.player
+        guard = (player.revision, player.index, player.playing, self.active_source, self.arbiter.mode)
+        index = 0
+        if data.get("action") == "wave":
+            station, tracks = await self.yandex.start_station(data)
+        else:
+            kind = data.get("list")
+            if kind not in ("album", "artist", "likes", "playlist", "chart"):
+                raise MusicError("Выберите список треков")
+            query = {"action":kind, "page":data.get("page",0), "id":data.get("id")}
+            result = await self.yandex.browse(query)
+            tracks = [Track.from_json(x) for x in result["items"]]
+            index = data.get("index",0)
+            if (type(index) is not int or not 0 <= index < len(tracks)
+                    or tracks[index].id != data.get("song")):
+                raise MusicError("Список изменился. Откройте его заново.")
+            station = Station(self.yandex.scope, "", "")
+            if result["more"]:
+                station.continuation = {**query, "page":query["page"]+1}
+        return await self.play_tracks(tracks, index, station=station, guard=guard)
+
+    async def play_tracks(self, tracks: list[Track], index: int = 0, *,
+                          station: Station | None = None, guard: tuple | None = None) -> dict:
         if not tracks:
             raise ApiError("Пустой список треков")
         for track in tracks:
@@ -1416,8 +1491,22 @@ class VegaApp:
             if track.source == "webdav":
                 self.webdav.resolve(track.id)
         async with self._control_lock, self._library_transition(tracks[max(0, min(index, len(tracks) - 1))]):
+            if station:
+                p = self.player
+                if (station.scope != self.yandex.scope or
+                        guard != (p.revision, p.index, p.playing, self.active_source, self.arbiter.mode)):
+                    raise MusicError("Источник или очередь изменились. Повторите запуск.")
             await self._prepare_user_playback()
+            self.yandex.station = None
+            if station:
+                if self.player.shuffle:
+                    await self.player.set_shuffle(False)
+                if self.player.repeat != "off":
+                    await self.player.set_repeat("off")
             ok = await self.player.play_tracks(tracks, index, autoplay=True)
+            if ok and station and (station.seed or station.continuation):
+                station.revision = self.player.revision
+                self.yandex.station = station
             if not ok:
                 raise ApiError(self.player.last_error or "Не удалось начать воспроизведение", 500)
             await self._source_tick_locked(force=True)
@@ -1719,7 +1808,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
-            "yandex": self.yandex.status() if self.config.enabled("yandex") else {"enabled":False},
+            "yandex": self.yandex.snapshot(self.player.revision) if self.config.enabled("yandex") else {"enabled":False},
             "interruption": {
                 "available": continue_available,
                 "reason": (interruption or {}).get("reason"),
@@ -2126,7 +2215,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
-            "yandex": self.yandex.status() if self.config.enabled("yandex") else {"enabled":False},
+            "yandex": self.yandex.snapshot(self.player.revision) if self.config.enabled("yandex") else {"enabled":False},
             "queue": {"length": len(self.player.queue), "revision": self.player.revision},
             "notices": self._silence_notices(),
         }

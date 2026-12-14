@@ -55,7 +55,7 @@ async def _run(tmp_path: Path):
         assert response.status == 401
         signal = "/api/diagnostics/signal"
         assert (await client.post(signal, headers={"X-Vega-Request":"1"}, json={})).status == 401
-        for endpoint in ("/api/modules", "/api/preferences", "/api/update", "/api/meters", "/api/player/lyrics", "/api/collection", "/api/cover/bt-art-test"):
+        for endpoint in ("/api/yandex", "/api/modules", "/api/preferences", "/api/update", "/api/meters", "/api/player/lyrics", "/api/collection", "/api/cover/bt-art-test"):
             assert (await client.get(endpoint)).status == 401
 
         response = await client.post("/api/auth/setup", json={"password": "secret123"})
@@ -71,6 +71,10 @@ async def _run(tmp_path: Path):
         response = await client.get("/api/state")
         snapshot = await response.json()
         assert snapshot["setup"] is True
+        assert (await client.post("/api/yandex",json={"action":"wave"})).status == 403
+        for action in ("wave","liked","playlists","like"):
+            denied = await client.post("/api/yandex",headers={"X-Vega-Request":"1"},json={"action":action})
+            assert denied.status == 409
         assert snapshot["output"]["active"] is None
         assert snapshot["signal_details"][-1]=="Подключите USB-ЦАП"
         assert "no_dac" in snapshot["notices"]

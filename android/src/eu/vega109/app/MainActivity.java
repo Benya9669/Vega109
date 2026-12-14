@@ -80,6 +80,17 @@ public final class MainActivity extends Activity {
     private Button[] navButtons;
     private PlayerScreen player;
     private LibraryScreen library;
+    private YandexPanel yandex;
+    private int beforeYandex;
+
+    void openYandex() {
+        beforeYandex = tab;
+        selectTab(4);
+    }
+
+    void leaveYandex() {
+        if (tab == 4) selectTab(beforeYandex == 3 ? 3 : 1);
+    }
     private LibraryScreen queue;
     private DeviceScreen settings;
     private JSONObject snapshot;
@@ -773,6 +784,10 @@ public final class MainActivity extends Activity {
         if (tab == 3 && settings != null) settings.onHidden();
         View view;
         switch (page) {
+            case 4:
+                if (yandex == null) yandex = new YandexPanel(this);
+                view = yandex.view();
+                break;
             case 1:
                 if (library == null) library = new LibraryScreen(this, false);
                 view = library.view();
@@ -804,7 +819,7 @@ public final class MainActivity extends Activity {
         inputStatus.setPadding(dp(6),0,page==0?dp(9):0,0);
         content.removeAllViews();
         content.addView(view, new FrameLayout.LayoutParams(-1, -1));
-        if(page==1 || page==2) content.addView(chrome.mini);
+        if(page==1 || page==2 || page==4) content.addView(chrome.mini);
         for (int i = 0; i < navButtons.length; i++) {
             Button nav=navButtons[i];
             nav.getLayoutParams().height=horizontal?dp(32):-1;
@@ -813,10 +828,11 @@ public final class MainActivity extends Activity {
             android.graphics.drawable.Drawable glyph=icons[0]!=null?icons[0]:icons[1];
             nav.setCompoundDrawables(horizontal?glyph:null,horizontal?null:glyph,null,null);
             if(!horizontal) nav.setPadding(dp(2),0,dp(2),0);
-            navButtons[i].setSelected(i == page);
+            boolean active = i == page || (page == 4 && i == 1);
+            navButtons[i].setSelected(active);
             navButtons[i].setBackgroundColor(Color.TRANSPARENT);
-            navButtons[i].setTextColor(i == page ? BLUE : MUTED);
-            navButtons[i].setCompoundDrawableTintList(ColorStateList.valueOf(i == page ? BLUE : MUTED));
+            navButtons[i].setTextColor(active ? BLUE : MUTED);
+            navButtons[i].setCompoundDrawableTintList(ColorStateList.valueOf(active ? BLUE : MUTED));
         }
         if (snapshot != null) renderTab();
         connectionStatus.setVisibility(snapshot!=null && snapshot.optBoolean("ready")?View.GONE:View.VISIBLE);
@@ -1144,7 +1160,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderTab() {
-        chrome.update(snapshot,tab);
+        chrome.update(snapshot,tab==4?1:tab);
+        if(tab==4) yandex.update(snapshot,chrome.mini.getVisibility()==View.VISIBLE);
         if(tab==1 || tab==2) (tab==1?library:queue).reserveMini(chrome.mini.getVisibility()==View.VISIBLE);
         switch (tab) {
             case 0: player.update(snapshot, snapshotAt); break;
@@ -1168,6 +1185,7 @@ public final class MainActivity extends Activity {
         snapshot = null;
         player = null;
         library = null;
+        yandex = null;
         queue = null;
         settings = null;
         artwork.evictAll();
@@ -1292,6 +1310,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (full) { fullscreen(false); return; }
+        if (tab == 4) { yandex.back(); return; }
         if (tab == 1 && library.goBack()) return;
         if (tab == 3 && settings != null && settings.goBack()) return;
         if (authorized && tab > 0) {

@@ -2,11 +2,13 @@ import asyncio
 import json
 import secrets
 from types import SimpleNamespace as Record
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from vega import yandex as ym
+from vega.app import AppConfig, VegaApp
+from vega.model import Track
 
 
 def test_device_flow_and_logout(tmp_path, monkeypatch):
@@ -109,11 +111,18 @@ def test_packaged_client(tmp_path, monkeypatch):
     token = secrets.token_urlsafe(32)
     url = "https://music.storage.yandex.net/song"
 
+    events = []
     def request(method, endpoint, **kwargs):
+        def entry(number):
+            return dict(type="track", liked=False, track=dict(id=number, title="Test", available=True))
+        events.append(endpoint.rsplit("/", 1)[-1])
         responses = {
             "code": dict(device_code=secrets.token_urlsafe(32), user_code="12345678",
                          verification_url="https://ya.ru/device", expires_in=600, interval=5),
             "token": dict(access_token=token),
+            "new": dict(result=dict(radioSessionId="fixture", batchId="first", sequence=[entry("13")])),
+            "tracks": dict(result=dict(batchId="next", sequence=[entry("13"),entry("14")])),
+            "feedback": dict(result=dict(success=True)),
             "status": dict(result=dict(account=dict(uid=42, now="", serviceAvailable=True),
                                        permissions=None)),
             "search": dict(result=dict(searchRequestId="1", text="test", tracks=dict(
@@ -137,6 +146,125 @@ def test_packaged_client(tmp_path, monkeypatch):
         assert item["title"] == "Test"
         ticket = restored.stream_path(item["id"]).split("/")[-1]
         assert await restored.stream(ticket) == (url, "flac")
+        station, songs = await restored.start_station({})
+        restored.station = station
+        await restored.feedback(station, None, 0, songs[0])
+        assert events[-2:] == ["feedback", "feedback"]
+        following, = await restored.refill(station, songs)
+        assert restored.resolve(following.id) == "14"
+        await restored.feedback(station, songs[0], 5.2, following)
+        assert events[-2:] == ["feedback", "feedback"]
 
     monkeypatch.setattr("requests.request", request)
     asyncio.run(run())
+
+
+def song(number):
+    return Record(id=number, title="Song", albums=[Record(id=8,title="Album")],
+                  artists=[Record(id=7,name="Artist")], duration_ms=45000, available=True, cover_uri=None)
+
+
+def test_collection_and_edits(tmp_path):
+    async def run():
+        music = ym.YandexMusic(tmp_path/"login", secrets.token_urlsafe(32))
+        music._bind(42, secrets.token_urlsafe(32))
+        api = music.api = Mock()
+        artist = song(1).artists[0]
+        api.search.return_value = Record(artists=Record(total=1,per_page=20,results=[artist]))
+        cards = await music.browse(dict(action="search", kind="artist", query="Artist"))
+        assert cards["cards"][0]["id"] == "7"
+        api.artists_tracks.return_value = Record(tracks=[song(1)])
+        item, = (await music.browse(dict(action="artist",id=7)))["items"]
+        assert item["artist_id"] == "7"
+        key = item["id"]
+        playlist = Record(kind=2,owner=Record(uid=42),title="Mine",revision=7,
+                          tracks=[Record(id="uuid"),Record(id=1)])
+        api.users_playlists_create.return_value = playlist
+        assert (await music.browse(dict(action="create", title=" Mine ")))["id"] == "2"
+        api.users_playlists_create.assert_called_once_with("Mine", visibility="private")
+        api.users_playlists.return_value = playlist
+        api.tracks.return_value = [song(1)]
+        data = await music.browse(dict(action="playlist",id=2))
+        assert data["items"][0]["playlist_index"] == 1
+        await music.browse(dict(action="insert",song=key,album=8,id=2))
+        api.users_playlists_insert_track.assert_called_once_with("2","1","8",at=0,revision=7)
+        remove = dict(action="remove",song=key,id=2,index=1,revision=6)
+        with pytest.raises(ym.MusicError):
+            await music.browse(remove)
+        api.users_playlists_delete_track.assert_not_called()
+        await music.browse(dict(remove, revision=7))
+        api.users_playlists_delete_track.assert_called_once_with("2",1,2,revision=7)
+        playlist.owner.uid = 99
+        with pytest.raises(ym.MusicError):
+            await music.browse(dict(remove, revision=7))
+        api.users_likes_playlists.return_value = [Record(playlist=playlist)]
+        assert (await music.browse(dict(action="saved")))["cards"][0]["id"] == "99:2"
+        assert "revision" not in await music.browse(dict(action="playlist", id="99:2"))
+        api.users_playlists.assert_called_with("2", user_id="99")
+        await music.browse(dict(action="like", song=key))
+        api.users_likes_tracks_add.assert_called_once_with("1")
+        api.users_likes_tracks.return_value = Record(tracks=[song(1)])
+        assert await music.liked_ids() == {"ids":[key]}
+        await music.browse(dict(action="unlike",song=key))
+        api.users_likes_tracks_remove.assert_called_once_with("1")
+        with pytest.raises(ym.MusicError):
+            await music.browse(dict(action="like",song="1"))
+    asyncio.run(run())
+
+
+def test_wave_follows_player_not_browser(tmp_path):
+    async def run():
+        app = VegaApp(AppConfig(str(tmp_path), str(tmp_path), str(tmp_path)))
+        music, player = app.yandex, app.player
+        music._bind(42, secrets.token_urlsafe(32))
+        api = music.api = Mock()
+        api.rotor_stations_list.return_value = [Record(station=Record(
+            id=Record(type="genre",tag="rock"), name="Рок"))]
+        with pytest.raises(ym.MusicError):
+            await music.start_station({"station":"genre:rock"})
+        await music.browse({"action":"stations"})
+        api.rotor_session_new.return_value = Record(radio_session_id="fixture", batch_id="first",
+                                                    sequence=[Record(track=song(i)) for i in [1,2]])
+        api.rotor_session_tracks.return_value = Record(batch_id="second",
+            sequence=[Record(track=song(i)) for i in [2,3,3,4]])
+        station, player.queue = await music.start_station({"station":"genre:rock"})
+        assert station.seed == "genre:rock"
+        player.index, player.playing = 0, True
+        music.station, station.revision = station, player.revision
+        app._station_tick()
+        await app._station_task
+        assert [music.resolve(t.id) for t in player.queue] == ["1","2","3","4"]
+        assert station.revision == player.revision
+        assert music.snapshot(player.revision)["wave"] == "Рок"
+        api.rotor_session_feedback_radio_started.assert_called_once()
+        player.position = 5
+        app._station_tick()
+        player.index = 1
+        await app._station_step(station, False)
+        api.rotor_session_feedback_skip.assert_called_once()
+        station.position = 44
+        player.index = 2
+        await app._station_step(station, False)
+        api.rotor_session_feedback_track_finished.assert_called_once()
+        async def edit_during_fetch(*args):
+            await player.add([Track("mine", "Manual")])
+            return [Track("obsolete", "Late result")]
+        music.refill = edit_during_fetch
+        await app._station_step(station, True)
+        app._station_tick()
+        assert player.queue[-1].id == "mine" and music.station is None
+        assert not music.snapshot(player.revision)["wave"]
+        assert not player.mpv
+    asyncio.run(run())
+
+
+def test_station_trims_history_only(tmp_path):
+    app = VegaApp(AppConfig(str(tmp_path),str(tmp_path),str(tmp_path)))
+    player = app.player
+    player.queue = [Track(str(i),"Track") for i in range(111)]
+    player.index = 109
+    current = player.current
+    player.extend_station([Track("111","New")])
+    assert player.current is current and player.index == 100
+    assert player.queue[-1].id == "111"
+    assert app.state.queue[100]["id"] == current.id

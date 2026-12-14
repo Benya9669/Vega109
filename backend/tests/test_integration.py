@@ -61,6 +61,7 @@ def test_trial_consumed_once(tmp_path):
 
 
 def test_failed_health_restarts_previous_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(upgrade, "__version__", "1.0.0")
     state = tmp_path / "state"
     state.mkdir()
     (state / "queue.json").write_text("[]")

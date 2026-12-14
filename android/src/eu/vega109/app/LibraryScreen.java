@@ -392,7 +392,7 @@ final class LibraryScreen {
         smbButton=activity.button("SMB",()->openCatalog(Catalog.SMB_FOLDER));
         localButton=activity.button("МОЯ\nМУЗЫКА",()->openCatalog(Catalog.HISTORY));
         davButton=activity.button("WEBDAV",()->openCatalog(Catalog.DAV_FOLDER));
-        ymButton=activity.button("Я.МУЗЫКА",()->new YandexPanel(activity).show());
+        ymButton=activity.button("Я.МУЗЫКА",()->activity.openYandex());
         airButton=activity.button("ЭФИР",()->new ConsolePanel(activity).music());
         layoutSources(object(activity.state(),"webdav").optBoolean("configured"));
         sources.setPadding(0,0,0,activity.dp(14));

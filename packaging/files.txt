@@ -38,6 +38,7 @@ android/res/drawable/vega_podcast.xml
 android/res/drawable/vega_clock.xml
 android/res/drawable/vega_chevron.xml
 android/res/drawable/vega_inputs.xml
+android/res/drawable/vega_heart.xml
 android/res/drawable/vega_more.xml
 android/res/drawable/vega_bt.xml
 android/res/drawable/vega_back.xml

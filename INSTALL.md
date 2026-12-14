@@ -1,4 +1,4 @@
-# Установка Vega 1.0.0
+# Установка Vega 1.1.0
 
 Vega устанавливается на Orange Pi Zero 2W с 64-битным Armbian Minimal на
 Debian 13 (Trixie). Для установки нужны подключение платы к сети, SSH-доступ
@@ -6,15 +6,15 @@ Debian 13 (Trixie). Для установки нужны подключение 
 
 <a id="ota"></a>
 
-## Обновление с RC19–RC22
+## Обновление с 1.0.0 и RC19–RC22
 
 Сохраните резервную копию. В «Настройки → Обновления» проверьте стабильный канал,
-остановите музыку и выберите 1.0.0. Промежуточные RC не требуются.
+остановите музыку и выберите 1.1.0. Промежуточные RC не требуются.
 Если старая версия получает HTTP 403, дождитесь сброса лимита GitHub или выполните
 полную установку ниже с `-KeepModules`. При активной установке сначала дождитесь
 её завершения. Ход операции виден в `cat /run/vega-ota-job.json` и
 `sudo journalctl -u vega-ota.service -f`. Проверьте `/api/health?ready=1`
-и убедитесь, что ответ содержит версию 1.0.0 и `ready=true`.
+и убедитесь, что ответ содержит версию 1.1.0 и `ready=true`.
 
 Начиная с 1.0.0 плата и пульт проверяют публичную ленту GitHub Releases без
 токена. Успешная проверка кешируется на 60 секунд. При ошибке используется
@@ -22,14 +22,14 @@ Debian 13 (Trixie). Для установки нужны подключение 
 
 ## Переход на подписанные обновления
 
-1. Сохраните резервную копию по шагу 1 ниже. С [GitHub Releases](https://github.com/Benya9669/Vega109/releases/tag/v1.0.0)
-   возьмите `vega-1.0.0.tar.gz`, одноимённые `.sha256` и `.sig` и
+1. Сохраните резервную копию по шагу 1 ниже. С [GitHub Releases](https://github.com/Benya9669/Vega109/releases/tag/v1.1.0)
+   возьмите `vega-1.1.0.tar.gz`, одноимённые `.sha256` и `.sig` и
    `install-board.ps1`. Поместите их рядом. Для запуска из репозитория
-   положите файлы в `dist/1.0.0`. Сборки из Actions используют тестовый ключ.
+   положите файлы в `dist/1.1.0`. Сборки из Actions используют тестовый ключ.
 2. Один раз выполните [полную установку](#быстрый-запуск-из-windows)
    с доступом по SSH. На плате нужны OpenSSL 3 и tar. Флаг `-KeepModules`
    сохранит выбор модулей. Проверьте версию через `/api/health`.
-3. Установите [APK](https://github.com/Benya9669/Vega109/releases/download/v1.0.0/vega-109-android.apk)
+3. Установите [APK](https://github.com/Benya9669/Vega109/releases/download/v1.1.0/vega-109-android.apk)
    на телефон и войдите в Vega. Пакет `ru.vega109.app` устанавливается рядом
    с прежними пакетами. Для следующих версий используйте тот же пульт.
 4. Для следующего выпуска откройте **Настройки → Обновления** в Web или Android.
@@ -111,7 +111,7 @@ AirPlay и DLNA и существующие конфигурации панел�
 
 ## Панель управления
 
-Для перехода с RC17 или RC18 один раз запустите полный установщик 1.0.0.
+Для перехода с RC17 или RC18 один раз запустите полный установщик 1.1.0.
 Он разместит локальный комплект для установки модулей и службу systemd.
 При обновлении проверьте предложенный TUI выбор. Список установленных компонентов
 лежит в `/etc/vega/modules.conf`. Отдельный список выключенных компонентов
@@ -201,9 +201,9 @@ powershell.exe -NoProfile -File .\scripts\install-board.ps1 -Board benya@192.168
 
 ```powershell
 $Board = "benya@192.168.1.50"
-$Release = "E:\Repos\OrangePlay\dist\1.0.0"
+$Release = "E:\Repos\OrangePlay\dist\1.1.0"
 ssh $Board 'mkdir -p ~/vega-tui'
-scp "$Release\vega-1.0.0.tar.gz" "$Release\vega-1.0.0.tar.gz.sha256" "$Release\vega-1.0.0.tar.gz.sig" "${Board}:~/vega-tui/"
+scp "$Release\vega-1.1.0.tar.gz" "$Release\vega-1.1.0.tar.gz.sha256" "$Release\vega-1.1.0.tar.gz.sig" "${Board}:~/vega-tui/"
 ssh $Board
 ```
 
@@ -211,7 +211,7 @@ ssh $Board
 состояния и сопряжений в закрытом каталоге на плате.
 
 ```bash
-backup=$(sudo mktemp -d /var/backups/vega-before-1.0.0.XXXXXX)
+backup=$(sudo mktemp -d /var/backups/vega-before-1.1.0.XXXXXX)
 sudo tar -C /var/lib -czf "$backup/state.tar.gz" vega
 if sudo test -d /var/lib/bluetooth; then
   sudo tar -C /var/lib -czf "$backup/bluetooth.tar.gz" bluetooth
@@ -224,16 +224,16 @@ fi
 ## 2. Установите или обновите Vega
 
 В SSH-сессии последовательно выполните команды. Переходите к распаковке
-после сообщения `vega-1.0.0.tar.gz: OK`.
+после сообщения `vega-1.1.0.tar.gz: OK`.
 
 ```bash
 cd ~/vega-tui &&
-  sha256sum -c vega-1.0.0.tar.gz.sha256 &&
-  tar -xOf vega-1.0.0.tar.gz vega-1.0.0/packaging/vega-update.pub > verification.pub &&
+  sha256sum -c vega-1.1.0.tar.gz.sha256 &&
+  tar -xOf vega-1.1.0.tar.gz vega-1.1.0/packaging/vega-update.pub > verification.pub &&
   echo '73e84b54d8f3139c03e8dced5056ef5ffdceba7bd1e636b95f97cb3950aff108  verification.pub' | sha256sum -c - &&
-  openssl pkeyutl -verify -rawin -pubin -inkey verification.pub -sigfile vega-1.0.0.tar.gz.sig -in vega-1.0.0.tar.gz &&
-  tar -xzf vega-1.0.0.tar.gz &&
-  cd vega-1.0.0 &&
+  openssl pkeyutl -verify -rawin -pubin -inkey verification.pub -sigfile vega-1.1.0.tar.gz.sig -in vega-1.1.0.tar.gz &&
+  tar -xzf vega-1.1.0.tar.gz &&
+  cd vega-1.1.0 &&
   sudo ./install.sh --tui
 ```
 
@@ -255,7 +255,7 @@ sudo vega-status
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-Ожидаемый результат API — `{"ok":true,"version":"1.0.0"}`. Установщик
+Ожидаемый результат API — `{"ok":true,"version":"1.1.0"}`. Установщик
 перезапускает аудиосервисы и сохраняет настройки, очередь и сопряжения.
 Порт подхватывается из установленного юнита. Для явного выбора передайте
 значения в `VEGA_PORT` и `VEGA_BT_NAME`. Если нужны аудиослужбы обычных
@@ -445,7 +445,7 @@ python scripts/vega-pcm-check --check capture.wav --bits 16 --rate 44100
 Проверьте хеш пакета перед установкой.
 
 ```bash
-DEB=vega-installer_1.0.0_arm64.deb
+DEB=vega-installer_1.1.0_arm64.deb
 read -r digest _ < "$DEB.sha256" &&
   printf '%s  %s\n' "$digest" "$DEB" | sha256sum -c - &&
   sudo apt install --reinstall "./$DEB" &&
@@ -469,11 +469,11 @@ python3 scripts/release.py --with-yandex --apk dist/vega-109-android.apk --out o
 python3 scripts/bundle.py out/vega-*.tar.gz --out out
 ```
 
-## Выпуск 1.0.0
+## Выпуск 1.1.0
 
 Для этого комплекта достаточно одного полного обновления по шагам 1 и 2.
 Устанавливать промежуточные версии не нужно. Для этой сборки используйте
-`vega-1.0.0.tar.gz`.
+`vega-1.1.0.tar.gz`.
 Ограничения и длительный тест описаны в [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ### Проверка RC17
@@ -762,12 +762,12 @@ SBC XQ — режим кодирования SBC, его выбор на при�
 
 ## 3. Установите Android-пульт
 
-Установите [Vega 1.0.0](https://github.com/Benya9669/Vega109/releases/download/v1.0.0/vega-109-android.apk) на телефон.
+Установите [Vega 1.1.0](https://github.com/Benya9669/Vega109/releases/download/v1.1.0/vega-109-android.apk) на телефон.
 При переходе на `ru.vega109.app` войдите заново. Для установки через ADB
 с уже подключённым телефоном из корня проекта выполните
 
 ```powershell
-adb install "dist\1.0.0\vega-109-android.apk"
+adb install "dist\1.1.0\vega-109-android.apk"
 ```
 
 Подключите телефон к той же сети, нажмите «Найти Вегу в сети» или введите
@@ -842,7 +842,7 @@ apt-get --simulate install -t trixie-backports \
 Для версии 1.6.9 выполните следующие команды на плате.
 
 ```bash
-cd ~/vega-1.0.0
+cd ~/vega-1.1.0
 sudo apt-get install binutils
 tar -xzf dist/vega-ldac-pipewire-1.6.9-arm64.tgz
 sudo vega-ldac enable ./vega-ldac-pipewire-1.6.9-arm64

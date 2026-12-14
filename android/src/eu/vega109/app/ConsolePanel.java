@@ -160,7 +160,7 @@ final class ConsolePanel {
     void library() {
         begin("Медиатека");
         if(a.state().has("yandex") && a.moduleEnabled("yandex"))
-            key("Яндекс Музыка",()->{dialog.dismiss(); new YandexPanel(a).show();});
+            key("Яндекс Музыка",()->{dialog.dismiss(); a.openYandex();});
         String[] icons={"queue","cloud","folder","folder","cloud"};
         String[] choices={"Текущая очередь","Nextcloud Music","SMB / NAS","USB-накопитель","WebDAV"};
         for(int i=0;i<choices.length;i++) {

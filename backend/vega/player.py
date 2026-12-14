@@ -765,6 +765,16 @@ class PlaybackEngine:
             self._rebuild_shuffle()
         self._persist_queue()
 
+    def extend_station(self, tracks: list[Track]) -> None:
+        # Keep a rolling history. Existing mpv entries still refer to the same objects.
+        if self.shuffle or not tracks:
+            return
+        trim = max(0, self.index - 100)
+        del self.queue[:trim]
+        self.index -= trim
+        self.queue.extend(tracks)
+        self._persist_queue()
+
     async def play_next(self, track: Track) -> None:
         await self._drop_prefetch()
         if not track.id:

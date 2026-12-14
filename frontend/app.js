@@ -142,6 +142,7 @@ async function api(path, options = {}) {
 function toast(message, kind = "", timeout = 4200) {
   const root = $("#toast-root");
   if (!root) return;
+  if(kind==="success") root.querySelector(".toast.success")?.remove();
   const node = document.createElement("div");
   node.className = `toast ${kind}`.trim();
   node.textContent = message;
@@ -329,6 +330,10 @@ function applySnapshot(snapshot) {
   $('[data-lib-source="webdav"]').hidden=!moduleEnabled("webdav") || !dav?.configured;
   const ymEnabled=moduleEnabled("yandex") && !!snapshot.yandex;
   $("#library-sources [data-action=yandex]").hidden=!ymEnabled;
+  if (App.view==="yandex") {
+    if (!ymEnabled) showView("library");
+    else syncYandex(snapshot.yandex);
+  }
   $("#library-sources").classList.toggle("with-dav",!!dav?.configured||ymEnabled);
   if (App.davRevision!==dav?.revision) {
     App.davRevision=dav?.revision;
@@ -2675,7 +2680,7 @@ function downloadDiagnostics() {
 // --------------------------------------------------------------- actions
 
 function showView(name, force = false) {
-  if (!["now", "library", "queue", "settings"].includes(name)) return;
+  if (!["now", "library", "queue", "settings", "yandex"].includes(name)) return;
   if (name==="settings" && App.panel) openPanel("");
   if (App.view === name && !force) return;
   if (name!=="now") $("#ambient").close();
@@ -2683,7 +2688,7 @@ function showView(name, force = false) {
   $("#app").classList.toggle("player-open",name==="now");
   syncMeter();
   $$(".view").forEach((view) => { view.hidden = view.id !== `view-${name}`; });
-  $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === name));
+  $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === (name==="yandex"?"library":name)));
   const mini = $("#mini-player");
   if (mini) mini.hidden = name === "now";
   window.scrollTo({ top: 0, behavior: force ? "auto" : "smooth" });
@@ -2691,6 +2696,7 @@ function showView(name, force = false) {
     renderNow();
     renderChrome();
   }
+  if (name === "yandex") renderChrome();
   if (name === "queue") {
     fetchQueue().catch(() => {});
     renderQueue();
@@ -3576,77 +3582,279 @@ window.addEventListener("offline", showNetworkState);
 window.addEventListener("online", showNetworkState);
 showNetworkState();
 
-function openYandex() {
-  const d=$("#manage-dialog");
-  const button=(op,label,i="")=>`<button class="button small" data-ym="${op}" data-i="${i}">${esc(label)}</button>`;
-  d.innerHTML=`<div class="card-head"><h2>Яндекс Музыка</h2>${button("close","Закрыть")}</div>
-    <div class="ym-tools"></div><p role="status" aria-live="polite"></p><div class="ym-results"></div>`;
-  const tools=d.querySelector(".ym-tools"),msg=d.querySelector("[role=status]"),results=d.querySelector(".ym-results");
-  let page={},request={},busy=false;
-  d.onchange=null;
-  d.showModal();
-  d.scrollTop=0;
-  function account(data) {
-    results.replaceChildren();
-    tools.innerHTML=data.configured?`
-      <div class="ym-line"><input aria-label="Поиск в Яндекс Музыке" placeholder="Трек или исполнитель" maxlength="200" type="search">${button("search","Найти")}</div>
-      <div class="ym-line">${button("likes","Мне нравится")}${button("playlists","Плейлисты")}${button("logout","Выйти")}</div>`:
-      `<p>Войдите на сайте Яндекса. Для полных треков нужна подписка. Используется неофициальный клиент.</p>${button("begin","Получить код")}`;
-    msg.textContent=data.error||"";
-    if(data.code) {
-      const link=document.createElement("a");
-      link.target="_blank"; link.rel="noopener noreferrer"; link.href=data.url;
-      link.textContent="Открыть Яндекс";
-      results.innerHTML='<p>Введите код <strong>'+esc(data.code)+'</strong> и подтвердите вход.</p>'+
-        button("finish","Проверить вход");
-      results.prepend(link);
+// Yandex Music is a library page. Keep browsing and playback independent.
+const ymRoot=$("#view-yandex");
+const ymSections={home:"Главная",likes:"Мне нравится",playlists:"Плейлисты",albums:"Альбомы",
+  artists:"Исполнители",chart:"Чарт",history:"Недавние"};
+const ymKinds={track:"Треки",artist:"Исполнители",album:"Альбомы",playlist:"Плейлисты"};
+const ym={generation:0,back:[],request:{},data:{},liked:new Set(),wave:"",busy:false,configured:null};
+const ymApi=body=>api("/api/yandex",body?{method:"POST",body}:undefined);
+const ymButton=(op,label,glyph="",extra="")=>`<button type="button" data-ym="${op}" ${extra}>${glyph?icon(glyph):""}${esc(label)}</button>`;
+const ymIcon=(op,label,glyph,i="")=>ymButton(op,"",glyph,`class="ym-icon" data-i="${i}" aria-label="${esc(label)}" title="${esc(label)}"`);
+const ymArt=(t,size=300)=>`<span class="ym-cover">${coverMarkup(t.cover_art,size,t.title)}</span>`;
+
+function ymWaveform() {
+  const traces=Array.from({length:31},(_,i)=>{
+    const f=i/30;
+    return `<path d="M0 126 C130 ${60+165*f} 190 ${250-320*f} 304 120 S490 ${20+325*f} 600 112 S740 ${-70+360*f} 900 133"/>`;
+  });
+  return `<svg class="ym-traces" viewBox="0 0 900 252" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="ym-spectrum"><stop stop-color="#65c6ca" stop-opacity="0"/>
+    <stop offset=".35" stop-color="#62ead4"/><stop offset=".63" stop-color="#ffdc79"/>
+    <stop offset="1" stop-color="#ff8758"/></linearGradient></defs>
+    <g stroke="url(#ym-spectrum)" fill="none" stroke-width="1.25">${traces.join("")}</g></svg>`;
+}
+
+function ymBanner() {
+  return `<section class="ym-wave">${ymWaveform()}<div>
+    <span class="ym-kicker">${ym.wave?"АВТОПОДБОР ВКЛЮЧЁН":"ПЕРСОНАЛЬНО ДЛЯ ВАС"}</span>
+    <h2>${esc(ym.wave||"Моя волна")}</h2>
+    <div class="ym-line">${ymButton("wave",ym.wave?"Новая волна":"Слушать","play",'class="ym-gold"')}
+    ${ymButton("stations","Станции","radio")}${ym.wave?ymButton("stopWave","Без автоподбора"):""}</div></div></section>`;
+}
+
+function syncYandex(status) {
+  if(ym.configured!==null && !!status.configured!==ym.configured) { openYandex(); return; }
+  if(ym.wave!==(status.wave||"")) {
+    ym.wave=status.wave||"";
+    const hero=ymRoot.querySelector(".ym-wave");
+    if(hero) hero.outerHTML=ymBanner();
+  }
+  ymRoot.querySelectorAll(".ym-song").forEach(row=>{
+    const current=App.snapshot?.player?.track;
+    row.classList.toggle("current",current?.source==="yandex" && row.dataset.song===current.id);
+  });
+}
+
+function ymHeader() {
+  return `<div class="ym-top">${ymIcon("back","Назад","back")}<h1>Яндекс Музыка</h1>
+    ${ym.configured?ymButton("account","Аккаунт"):""}</div>`;
+}
+function ymLogin(data) {
+  ymRoot.innerHTML=ymHeader()+`<section class="ym-login">
+    <p class="ym-kicker">ВХОД ПО КОДУ</p><h2>Подключите Яндекс Музыку</h2>
+    <p>Подтвердите вход на сайте Яндекса. Для полных треков нужна подписка. Vega использует неофициальный клиент.</p>
+    ${data.code?`<strong>${esc(data.code)}</strong><a target="_blank" rel="noopener noreferrer" href="${esc(data.url)}">Открыть Яндекс ↗</a>
+      ${ymButton("finish","Проверить вход","check")}`:ymButton("begin","Получить код","link")}
+    <p role="status">${esc(data.error||"")}</p></section>`;
+}
+async function openYandex() {
+  if(App.view!=="yandex") ym.origin=App.view;
+  showView("yandex");
+  ym.configured=null;
+  ym.back=[];
+  ym.liked.clear();
+  ym.request={}; ym.data={};
+  ymRoot.innerHTML=ymHeader()+'<p role="status">Подключение…</p>';
+  const id=++ym.generation;
+  try {
+    const data=await ymApi();
+    if(id!==ym.generation) return;
+    ym.configured=data.configured;
+    ym.wave=data.wave||"";
+    if(!data.configured) return ymLogin(data);
+    ymRoot.innerHTML=ymHeader()+`<form class="ym-search">${icon("search")}<input type="search" maxlength="200" required
+      placeholder="Поиск музыки" aria-label="Поиск в Яндекс Музыке">
+      <button>Найти</button></form>
+      <nav class="ym-tabs" aria-label="Разделы Яндекс Музыки">${Object.entries(ymSections).map(([k,v])=>ymButton(k,v)).join("")}</nav>
+      <p role="status" aria-live="polite"></p><div class="ym-results"></div>`;
+    ymVisit({action:"home"});
+    ymApi({action:"liked"}).then(r=>{
+      if(ym.configured && r.ids) { ym.liked=new Set(r.ids); ymHearts(); }
+    }).catch(()=>{ /* The catalogue still works if favorites are temporarily unavailable. */ });
+  } catch(e) {
+    if(id===ym.generation) ymRoot.innerHTML=ymHeader()+`<p role="status">${esc(e.message)}</p>${ymButton("retry","Повторить")}`;
+  }
+}
+
+function ymHearts() {
+  ymRoot.querySelectorAll('[data-ym="heart"]').forEach(button=>{
+    const yes=ym.liked.has(button.closest(".ym-song").dataset.song);
+    button.setAttribute("aria-pressed",String(yes));
+    button.setAttribute("aria-label",button.title=yes?"Убрать из «Мне нравится»":"Мне нравится");
+  });
+}
+
+function ymCards(cards,rail=false) {
+  return `<div class="ym-grid${rail?" rail":""}">${cards.map((c,i)=>
+    `<button class="ym-card ${c.kind==="artist"?"round":""}" data-ym="card" data-i="${i}">
+      ${ymArt(c)}<strong>${esc(c.title)}</strong><small>${esc(c.subtitle||ymKinds[c.kind]||"Плейлист")}</small></button>`).join("")}</div>`;
+}
+
+function ymSongs(tracks) {
+  return tracks.map((t,i)=>`<div class="ym-song" data-song="${esc(t.id)}">
+    <button class="ym-main" data-ym="play" data-i="${i}">
+      ${ymArt(t,100)}<span><strong>${esc(t.title)}</strong><small>${esc(t.artist||t.album||"Яндекс Музыка")}</small></span></button>
+    <time>${t.duration?formatTime(t.duration):""}</time>${ymIcon("heart","Мне нравится","heart",i)}
+    ${ymIcon("add","В очередь","plus",i)}${ymIcon("more","Действия с треком","more",i)}
+    <div class="ym-line ym-options" hidden>
+      ${ymButton("similar","Волна по треку","radio")}${ymButton("nextTrack","Слушать следующим","next")}
+      ${t.artist_id?ymButton("artist","Исполнитель"):""}${t.album_id?ymButton("album","Альбом")+ymButton("picker","В плейлист","plus"):""}
+      ${Number.isInteger(t.playlist_index)?ymButton("remove","Из плейлиста","trash"):""}</div></div>`).join("");
+}
+
+function ymRender() {
+  const q=ym.request,r=ym.data,op=q.action,home=op==="home",cards=r.playlists||r.cards||[],tracks=r.items||[];
+  const output=ymRoot.querySelector(".ym-results");
+  if(!output) return;
+  let html="";
+  if(home) html=ymBanner()+`<div class="ym-heading"><h2>Мои плейлисты</h2>${ymButton("playlists","Все","chevron")}</div>`;
+  else if(op==="account") html=`<h2>Аккаунт Яндекса</h2><p>Музыка доступна всем авторизованным пультам этой Vega.</p>${ymButton("logout","Выйти из Яндекс Музыки")}`;
+  else {
+    html=`<div class="ym-heading">${q.cover_art?ymArt(q):""}<h2>${esc(q.title||ymSections[op]||"Музыка")}</h2></div>`;
+    if(op==="search") html+=`<div class="ym-line ym-filter">${Object.entries(ymKinds).map(([k,v])=>
+      ymButton("kind",v,"",`data-kind="${k}" aria-pressed="${q.kind===k}"`)).join("")}</div>`;
+    if(["playlists","saved"].includes(op)) {
+      if(!q.pick) html+=`<div class="ym-line">${ymButton("playlists","Мои","",`aria-pressed="${op==="playlists"}"`)}${ymButton("saved","Сохранённые","",`aria-pressed="${op==="saved"}"`)}</div>`;
+      if(op==="playlists") html+=`<form class="ym-create"><input placeholder="Новый плейлист" aria-label="Название плейлиста" required maxlength="100"><button>Создать</button></form>`;
+    }
+    if(["artist","discography"].includes(op)) html+=`<div class="ym-line">
+      ${ymButton("byArtist","Волна исполнителя","radio")}${ymButton("disc",op==="artist"?"Альбомы":"Треки")}</div>`;
+    if(tracks.length) html+=`<div class="ym-line">${ymButton("play","Слушать","play",'class="ym-gold" data-i="0"')}
+      ${ymButton("append","В очередь · "+tracks.length,"plus")}</div>`;
+  }
+  if(r.stations?.length) {
+    for(const group of new Set(r.stations.map(s=>s.group))) {
+      html+='<h3>'+esc(group)+'</h3><div class="ym-line">'+r.stations.map((s,i)=>s.group===group?
+        ymButton("station",s.title,"",'data-i="'+i+'"'):"").join("")+'</div>';
     }
   }
-  async function load(body) {
-    if(busy) return;
-    busy=true;
-    msg.textContent="Загрузка…";
-    try {
-      page=await api("/api/yandex",body?{method:"POST",body}:undefined);
-      if(!tools.isConnected || !d.open) return;
-      msg.textContent="";
-      if("configured" in page) {
-        account(page);
-        if(page.code && body?.action==="finish") msg.textContent="Ожидаем подтверждения. Повторите проверку через "+page.interval+" с.";
-        return;
-      }
-      request=body;
-      const tracks=page.items||[];
-      results.innerHTML=(page.playlists||[]).map((p,i)=>button("playlist",p.title,i)).join("")+
-        (tracks.length?button("play","Воспроизвести страницу",0):"")+
-        tracks.map((t,i)=>`<div class="ym-song">
-          <button data-ym="play" data-i="${i}" aria-label="Воспроизвести ${esc(t.title)}">
-            <span class="ym-cover">${coverMarkup(t.cover_art,100,t.title)}</span>
-            <span><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></span></button>
-          ${t.album_id?button("album","Альбом",i):""}${button("add","+ Очередь",i)}</div>`).join("")+
-        '<div class="ym-line">'+(request.page?button("prev","Назад"):"")+(page.more?button("next","Далее"):"")+'</div>';
-      if(!tracks.length && !page.playlists?.length) msg.textContent="Нет доступных записей";
-      d.scrollTop=0;
-    } catch(e) { msg.textContent=e.message; page={}; results.replaceChildren(); }
-    finally { busy=false; }
+  html+=ymCards(cards,home);
+  if(home) {
+    if(!cards.length) html+=ymButton("playlists","Создать плейлист","plus");
+    html+=`<div class="ym-heading"><h2>Недавно слушали</h2>${ymButton("history","Все","chevron")}</div>`;
   }
-  d.onkeydown=e=>{if(e.key==="Enter" && e.target.matches('input[type="search"]')) tools.querySelector("[data-ym=search]").click();};
-  d.onclick=e=>{
-    const b=e.target.closest("[data-ym]");
-    if(!b) return;
-    const action=b.dataset.ym,i=Number(b.dataset.i);
-    if(action==="close") return d.close();
-    if(busy) return;
-    if(action==="logout" && !confirm("Выйти из Яндекс Музыки на Vega и остановить её треки?")) return;
-    if(action==="play") { d.close(); return playTracksNow(page.items,i); }
-    if(action==="add") return queueTrack(page.items[i],"append");
-    if(action==="prev"||action==="next") return load({...request,page:(request.page||0)+(action==="next"?1:-1)});
-    const body={action,page:0};
-    if(action==="playlist") body.id=page.playlists[i].id;
-    if(action==="album") body.id=page.items[i].album_id;
-    if(action==="search") body.query=tools.querySelector("input").value.trim();
-    load(body);
-  };
-  d.onclose=()=>{d.onkeydown=null;d.onclose=null;};
-  load();
+  html+=ymSongs(tracks);
+  if(!tracks.length && !r.stations?.length && (!cards.length||home) && op!=="account") html+=`<p>${home?"Здесь появятся треки, которые вы слушали на Vega.":op==="search"?"Ничего не найдено. Попробуйте другой запрос.":"Здесь пока нет доступных записей."}</p>`;
+  if(q.page||r.more) html+=`<div class="ym-line">${q.page?ymButton("prev","Назад","back"):""}<span>Страница ${(q.page||0)+1}</span>${r.more?ymButton("next","Далее","chevron"):""}</div>`;
+  output.innerHTML=html;
+  ymHearts();
+  syncYandex({configured:true,wave:ym.wave});
 }
+
+async function ymVisit(q,remember=false,y=0) {
+  if(remember) {
+    ym.back.push({q:ym.request,y:scrollY});
+    if(ym.back.length>20) ym.back.shift();
+  }
+  ym.request=q;
+  const id=++ym.generation,output=ymRoot.querySelector(".ym-results"),message=ymRoot.querySelector("[role=status]");
+  ymRoot.querySelectorAll(".ym-tabs button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.ym===q.action)));
+  output.innerHTML=q.action==="home"?ymBanner():"";
+  message.textContent="Загрузка…";
+  window.scrollTo(0,0);
+  try {
+    let data={};
+    if(q.action==="home") {
+      const [lists,recent]=await Promise.allSettled([ymApi({action:"playlists"}),ymApi({action:"history"})]);
+      data={playlists:lists.value?.playlists?.slice(0,10),items:recent.value?.items?.slice(0,6)};
+      data.error=lists.reason?.message||recent.reason?.message;
+    } else if(q.action!=="account") {
+      const {action,id:key,kind,query,page}=q;
+      data=await ymApi({action,id:key,kind,query,page:page||0});
+    }
+    if(id!==ym.generation) return;
+    ym.data=data;
+    message.textContent=data.error||"";
+    ymRender();
+    if(y) requestAnimationFrame(()=>{if(App.view==="yandex" && id===ym.generation) window.scrollTo(0,y);});
+  } catch(e) {
+    if(id!==ym.generation) return;
+    message.textContent=e.message;
+    output.innerHTML=ymButton("reload","Повторить","refresh");
+  }
+}
+
+function ymBack() {
+  const last=ym.back.pop();
+  if(last) return ymVisit(last.q,false,last.y);
+  if(ym.configured && ym.request.action!=="home") return ymVisit({action:"home"});
+  showView(ym.origin==="settings"?"settings":"library");
+}
+ymRoot.addEventListener("submit",async e=>{
+  e.preventDefault();
+  const field=e.target.querySelector("input"),value=field.value.trim();
+  if(!value||ym.busy) return;
+  if(e.target.matches(".ym-search")) return ymVisit({action:"search",query:value,title:"Поиск · "+value,kind:"track"},true);
+  ym.busy=true;
+  const id=ym.generation;
+  try {
+    const list=await ymApi({action:"create",title:value});
+    if(id!==ym.generation) return;
+    if(ym.request.pick) await ymInsert(list);
+    else ymVisit({...list,action:"playlist"},true);
+  } catch(err) {handleError(err);}
+  finally {ym.busy=false;}
+});
+async function ymInsert(list) {
+  const t=ym.request.pick;
+  await ymApi({action:"insert",song:t.id,album:t.album_id,id:list.id});
+  toast("Добавлено в «"+list.title+"»","success");
+  ymBack();
+}
+ymRoot.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-ym]");
+  if(!b) return;
+  const op=b.dataset.ym,q=ym.request,r=ym.data,i=Number(b.dataset.i??b.closest(".ym-song")?.querySelector(".ym-main")?.dataset.i);
+  const t=r.items?.[i];
+  if(op==="back") return ymBack();
+  if(op==="retry") return openYandex();
+  if(op==="reload") return ymVisit(q);
+  if(ym.busy) return;
+  if(ymSections[op]||op==="saved"||op==="account") {
+    if(op!=="account") ym.back=[];
+    return ymVisit({action:op,title:op==="saved"?"Плейлисты":""},op==="account"||!!b.closest(".ym-heading"));
+  }
+  if(op==="kind") return ymVisit({...q,kind:b.dataset.kind,page:0});
+  if(op==="prev"||op==="next") return ymVisit({...q,page:(q.page||0)+(op==="next"?1:-1)});
+  if(op==="disc") return ymVisit({...q,action:q.action==="artist"?"discography":"artist",page:0});
+  if(op==="more") {
+    const options=b.closest(".ym-song").querySelector(".ym-options");
+    options.hidden=!options.hidden;
+    b.setAttribute("aria-expanded",String(!options.hidden));
+    if(!options.hidden) options.scrollIntoView({block:"nearest"});
+    return;
+  }
+  if(op==="stations") return ymVisit({action:"stations",title:"Станции"},true);
+  if(op==="picker") return ymVisit({action:"playlists",title:"В плейлист · "+t.title,pick:t},true);
+  if(op==="album"||op==="artist") return ymVisit({action:op,id:t[op+"_id"],title:t[op],cover_art:t.cover_art},true);
+  if(op==="add"||op==="nextTrack") return queueTrack(t,op==="add"?"append":"next");
+  const generation=ym.generation;
+  ym.busy=true;
+  b.disabled=true;
+  try {
+    if(op==="card") {
+      const c=(r.playlists||r.cards)[i];
+      if(q.pick) await ymInsert(c);
+      else ymVisit({...c,action:c.kind||"playlist"},true);
+    } else if(op==="heart") {
+      const yes=ym.liked.has(t.id);
+      await ymApi({action:yes?"unlike":"like",song:t.id});
+      if(yes) ym.liked.delete(t.id); else ym.liked.add(t.id);
+      ymHearts();
+      if(q.action==="likes"&&yes) ymVisit(q,false,scrollY);
+    } else if(op==="remove"&&confirm("Убрать трек из плейлиста Яндекс Музыки?")) {
+      await ymApi({action:op,id:q.id,song:t.id,revision:r.revision,index:t.playlist_index});
+      ymVisit(q,false,scrollY);
+    } else if(op==="append") {
+      await api("/api/queue/add",{method:"POST",body:{tracks:r.items,mode:"append"}});
+      toast("В очередь добавлено треков · "+r.items.length,"success");
+    } else if(op==="play"||["wave","similar","byArtist","station"].includes(op)) {
+      if(op==="play" && (!r.more||!["artist","playlist","album","likes","chart"].includes(q.action))) return playTracksNow(r.items,i);
+      await ymApi(op==="play"?{action:"play",list:q.action,page:q.page||0,id:q.id,song:t.id,index:i}:
+        {action:"wave",station:op==="station"?r.stations[i].id:undefined,artist:op==="byArtist"?q.id:undefined,song:op==="similar"?t.id:undefined});
+      if(App.view==="yandex" && generation===ym.generation) showView("now");
+    } else if(op==="stopWave") {
+      await ymApi({action:op});
+      toast("Автоподбор выключен. Треки остались в очереди.");
+      syncYandex({configured:true,wave:""});
+    } else if(["logout","begin","finish"].includes(op)) {
+      if(op==="logout"&&!confirm("Выйти из Яндекс Музыки на Vega и остановить её треки?")) return;
+      const data=await ymApi({action:op});
+      if(data.configured||op==="logout") return openYandex();
+      if(op==="finish"&&data.code) data.error="Ожидаем подтверждения. Повторите проверку через "+data.interval+" с.";
+      ymLogin(data);
+    }
+  } catch(err) {handleError(err);}
+  finally {b.disabled=false;ym.busy=false;}
+});

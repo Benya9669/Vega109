@@ -15,6 +15,7 @@
 <body>
   <div id="connection-warning" role="status" hidden>Нет сети. Для управления подключитесь к Vega.</div>
   <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21 3.8 13C-2 6.7 6.4.3 12 6.3 17.6.3 26 6.7 20.2 13Z" stroke="currentColor" stroke-width="1.8"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z" fill="currentColor"/></symbol>
     <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zm3.5 7L19 5.5v13z" fill="currentColor"/></symbol>
@@ -103,7 +104,7 @@
       <div class="sidebar-status">
         <div class="source-line"><span class="status-dot" id="sse-dot"></span><span id="sidebar-source">Источник: —</span></div>
         <div class="sidebar-dac" id="sidebar-dac">USB-ЦАП не подключён</div>
-        <div class="sidebar-version" id="sidebar-version">Вега 1.0.0</div>
+        <div class="sidebar-version" id="sidebar-version">Вега 1.1.0</div>
       </div>
     </aside>
 
@@ -120,6 +121,8 @@
       <section id="view-now" class="view now-view" aria-labelledby="now-title">
         <div id="now-content"></div>
       </section>
+
+      <section id="view-yandex" class="view" hidden aria-label="Яндекс Музыка"></section>
 
       <section id="view-library" class="view" hidden aria-labelledby="library-title">
         <div class="page-head">
