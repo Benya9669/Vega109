@@ -16,6 +16,7 @@ from .app import ApiError, VegaApp
 from . import hifi, podcasts
 from .smb import CONTENT_TYPES
 from .webdav import DavError
+from .yandex import MusicError
 from .model import Track
 from .nextcloud import FLAC_STREAMINFO_PREFIX_SIZE, NextcloudError, flac_stream_info
 from .state import redact
@@ -124,6 +125,8 @@ def create_app(vega: VegaApp) -> web.Application:
             response = await handler(request)
         except ApiError as exc:
             response = _error(exc.message, exc.status, hint=exc.hint, code=exc.code)
+        except MusicError as exc:
+            response = _error(str(exc),409,code="yandex")
         except DavError as exc:
             response = _error(str(exc), 409, code="webdav")
         except NextcloudError as exc:
@@ -184,6 +187,7 @@ def create_app(vega: VegaApp) -> web.Application:
         return await handler(request)
 
     module_routes = {
+        "yandex": ("/api/yandex","/internal/yandex/"),
         "nextcloud": ("/api/library/","/api/settings/nextcloud","/internal/stream/"),
         "smb": ("/api/smb/","/api/settings/smb"), "usb": ("/api/usb/",),
         "webdav": ("/api/webdav/","/api/settings/webdav","/internal/webdav/"),
@@ -276,6 +280,24 @@ def create_app(vega: VegaApp) -> web.Application:
             vega.meter.unsubscribe(queue)
         return response
 
+    async def yandex_library(request: web.Request) -> web.Response:
+        if request.method == "GET":
+            return _json(vega.yandex.status())
+        data = await _body(request)
+        action = data.get("action")
+        if action == "logout":
+            async with vega._control_lock:
+                await vega.player.release_source("yandex","Выполнен выход из Яндекс Музыки")
+                result = await vega.yandex.login(action)
+        elif action in ("begin","finish"):
+            result = await vega.yandex.login(action)
+        else:
+            return _json(await vega.yandex.browse(data))
+        vega.notify()
+        response = _json(result)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     async def podcast_library(request: web.Request) -> web.Response:
         key = request.query.get("id", "")
         offset = _int_param(request, "offset", 0, 0, 10000000)
@@ -308,6 +330,8 @@ def create_app(vega: VegaApp) -> web.Application:
             scopes += (vega.scope("smb"),)
         if vega.config.enabled("webdav") and vega.webdav.configured:
             scopes += (vega.scope("webdav"),)
+        if vega.config.enabled("yandex") and vega.yandex.scope:
+            scopes += (vega.yandex.scope,)
         if vega.config.enabled("usb") and vega.usb.configured:
             scopes += (vega.scope("usb"),)
         result = await asyncio.to_thread(vega.collection.page, scopes, view,
@@ -318,6 +342,8 @@ def create_app(vega: VegaApp) -> web.Application:
     async def favorite(request: web.Request) -> web.Response:
         data = await _body(request)
         track = _parse_tracks([data.get("track")])[0]
+        if track.source == "yandex":
+            vega.yandex.resolve(track.id)
         if track.source == "webdav":
             vega.webdav.resolve(track.id)
         if track.source == "usb" and not track.id.startswith(vega.usb.volume.prefix):
@@ -754,7 +780,13 @@ def create_app(vega: VegaApp) -> web.Application:
         token = request.match_info["token"]
         byte_range = request.headers.get("Range", "")
         dav = request.path.startswith("/internal/webdav/")
-        if dav:
+        if request.path.startswith("/internal/yandex/"):
+            if token not in vega.yandex.streams:
+                return _error("Поток недоступен",404)
+            url,suffix = await vega.yandex.stream(token)
+            stream = podcasts.remote(url,byte_range)
+            content_type = "audio/flac" if suffix=="flac" else "audio/mpeg"
+        elif dav:
             path = vega.webdav.streams.get(token)
             if not path:
                 return _error("Поток недоступен", 404)
@@ -1084,6 +1116,9 @@ def create_app(vega: VegaApp) -> web.Application:
     app.router.add_get("/api/events", events)
     app.router.add_get("/api/meters", meters)
     app.router.add_post("/api/music", music_command)
+    app.router.add_get("/api/yandex",yandex_library)
+    app.router.add_post("/api/yandex",yandex_library)
+    app.router.add_get("/internal/yandex/{token}",media_stream)
     app.router.add_get("/api/podcasts", podcast_library)
     app.router.add_post("/api/podcasts", podcast_library)
     app.router.add_get("/internal/podcast/{token}", media_stream)

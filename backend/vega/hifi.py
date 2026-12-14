@@ -11,7 +11,7 @@ LABELS = {"PK": "bq_peaking", "LS": "bq_lowshelf", "HS": "bq_highshelf"}
 DEFAULT = {"filter_types": ["PK"] * 10, "mode": "graphic", "balance": 0, "loudness": False, "match_rate": False,
            "gapless": False, "crossfeed": False, "bands": [[90, 0.7, 0], [1000, 1, 0], [8000, 0.7, 0]]}
 EXTRA = [[freq, 1, 0] for freq in (31, 63, 250, 500, 2000, 4000, 16000)]
-SOURCES = ("nextcloud", "smb", "usb", "bluetooth", "radio", "airplay", "dlna", "spotify", "podcast", "webdav")
+SOURCES = ("yandex", "nextcloud", "smb", "usb", "bluetooth", "radio", "airplay", "dlna", "spotify", "podcast", "webdav")
 PROFILE_KEYS = ("hifi", "dac_format", "dac_rate", "equalizer_gains", "replaygain")
 
 

@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import threading
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -84,11 +85,40 @@ def select_release(rows: list, current: str, testing: bool) -> str:
     return best if best != current else ""
 
 
+_release_lock = threading.Lock()
+_release_cache = {}
+
+
+def feed_release(current: str, testing: bool) -> str:
+    feed = _fetch(f"https://github.com/{REPO}/releases.atom", 512*1024).decode("utf8")
+    tags = re.findall(r"<id>tag:github\.com,2008:Repository/\d+/v(1\.\d{1,5}\.\d{1,5}(?:-rc\d{1,6})?)</id>",feed)
+    if not tags:
+        raise ValueError("Invalid release feed")
+    candidates = [t for t in tags if (testing or "-rc" not in t) and version(t)>version(current)]
+    if not candidates:
+        return ""
+    target = max(candidates,key=version)
+    # Only use a tag to build a URL under the fixed repository. The system service
+    # verifies the actual signature independently before touching installed files.
+    url = f"https://github.com/{REPO}/releases/download/v{target}/vega-{target}.tar.gz.sig"
+    if len(_fetch(url,64)) != 64:
+        raise ValueError("No complete signature")
+    return target
+
+
 def releases(testing: bool) -> dict:
-    data = json.loads(_fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=50", 2*1024**2))
-    if not isinstance(data, list):
-        raise ValueError("Invalid release list")
-    return {"current": __version__, "latest": select_release(data, __version__, testing),
+    with _release_lock:
+        expires, latest = _release_cache.get(testing,(0,""))
+        if expires <= time.monotonic():
+            try:
+                latest = feed_release(__version__,testing)
+            except (OSError,ValueError):
+                data = json.loads(_fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=50",2*1024**2))
+                if not isinstance(data,list):
+                    raise ValueError("Invalid release list")
+                latest = select_release(data,__version__,testing)
+            _release_cache[testing] = time.monotonic()+60,latest
+    return {"current": __version__, "latest": latest,
             "trusted": OTA_KEY.is_file() or KEY.is_file(), "system": OTA_KEY.is_file(), "local": provisioned(), "testing": testing}
 
 

@@ -110,7 +110,7 @@ def signal_details(snapshot: dict, replaygain: str) -> list[str]:
     elif track and active == "nextcloud":
         audio = player["audio_info"]
         rate = audio.get("sample_rate")
-        parts = [{"smb":"SMB", "usb":"USB", "podcast":"Подкасты", "webdav":"WebDAV"}.get(track.get("source"), "Nextcloud"), audio.get("format")]
+        parts = [{"smb":"SMB", "usb":"USB", "podcast":"Подкасты", "webdav":"WebDAV", "yandex":"Яндекс Музыка"}.get(track.get("source"), "Nextcloud"), audio.get("format")]
         if audio.get("bit_depth"):
             parts.append(f'{audio["bit_depth"]} бит')
         if rate:

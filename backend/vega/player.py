@@ -384,7 +384,7 @@ class PlaybackEngine:
 
     def _defer_retry(self) -> None:
         track = self.current
-        if not track or track.source not in ("nextcloud", "smb", "podcast", "webdav"):
+        if not track or track.source not in ("nextcloud", "smb", "podcast", "webdav", "yandex"):
             return
         if track is not self._retry_track:
             self._retries = 0

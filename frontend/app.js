@@ -5,7 +5,7 @@ function fileState() {
 }
 
 const isFiles = source => ["smb","usb","webdav"].includes(source);
-const libraryLabel = source => source === "webdav" ? "WebDAV" : source === "podcast" ? "Подкасты" : source === "usb" ? "USB" : source === "smb" ? "SMB" : "Nextcloud";
+const libraryLabel = source => source === "yandex" ? "Яндекс Музыка" : source === "webdav" ? "WebDAV" : source === "podcast" ? "Подкасты" : source === "usb" ? "USB" : source === "smb" ? "SMB" : "Nextcloud";
 
 const App = {
   snapshot: null,
@@ -327,7 +327,9 @@ function applySnapshot(snapshot) {
   $('[data-lib-source="usb"]').hidden = !moduleEnabled("usb") || !snapshot.usb;
   const dav=snapshot.webdav;
   $('[data-lib-source="webdav"]').hidden=!moduleEnabled("webdav") || !dav?.configured;
-  $("#library-sources").classList.toggle("with-dav",!!dav?.configured);
+  const ymEnabled=moduleEnabled("yandex") && !!snapshot.yandex;
+  $("#library-sources [data-action=yandex]").hidden=!ymEnabled;
+  $("#library-sources").classList.toggle("with-dav",!!dav?.configured||ymEnabled);
   if (App.davRevision!==dav?.revision) {
     App.davRevision=dav?.revision;
     App.lib.webdav=fileState();
@@ -1604,7 +1606,7 @@ function chooseLibrary() {
   const d=$("#library-chooser");
   d.setAttribute("aria-label","Медиатека");
   d.innerHTML=`<div class="card-head"><h2>Медиатека</h2><button class="button small" data-action="library-close">Закрыть</button></div>
-    ${[["queue","queue","Текущая очередь","Переключить звук на медиатеку"],["nextcloud","cloud","Nextcloud Music","Открыть библиотеку"],["smb","folder","SMB / NAS","Открыть сетевую папку"],...(App.snapshot.webdav?.configured?[["webdav","cloud","WebDAV","Открыть облачную папку"]]:[]),...(App.snapshot.usb?[["usb","folder","USB-накопитель",App.snapshot.usb.mounted?"Подключён · только чтение":"Нет подключения"]]:[])].filter(([id])=>moduleEnabled(id)).map(([id,glyph,label,hint])=>
+    ${[["queue","queue","Текущая очередь","Переключить звук на медиатеку"],["nextcloud","cloud","Nextcloud Music","Открыть библиотеку"],...(App.snapshot.yandex?[["yandex","cloud","Яндекс Музыка","Поиск, любимые треки и плейлисты"]]:[]),["smb","folder","SMB / NAS","Открыть сетевую папку"],...(App.snapshot.webdav?.configured?[["webdav","cloud","WebDAV","Открыть облачную папку"]]:[]),...(App.snapshot.usb?[["usb","folder","USB-накопитель",App.snapshot.usb.mounted?"Подключён · только чтение":"Нет подключения"]]:[])].filter(([id])=>moduleEnabled(id)).map(([id,glyph,label,hint])=>
     `<button class="setting-row" data-action="library-pick" data-id="${id}"><span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${hint}</small></span>${icon("chevron")}</button>`).join("")}`;
   d.showModal();
 }
@@ -1807,6 +1809,7 @@ function sourceLevelsCard(levels) {
     airplay:"AirPlay",dlna:"DLNA",spotify:"Spotify Connect"};
   if("podcast" in levels) names.podcast="Подкасты";
   if("webdav" in levels) names.webdav="WebDAV";
+  if("yandex" in levels) names.yandex="Яндекс Музыка";
   return `<details class="hi-peq source-levels"><summary>Уровни источников</summary>
     <p class="form-note">Процент от общей громкости. При громкости 40% и уровне 75% выход составит 30%. Ноль отключает звук источника.</p>
     <div class="hi-fields">${Object.entries(names).filter(([id])=>moduleEnabled(id)).map(([source,name])=>`<label class="field"><span>${name} · %</span>
@@ -2117,7 +2120,7 @@ async function manage(panel) {
 const settingsGroups = [
   ["Первый запуск", [["guide","diagnostic","Быстрая настройка"]]],
   ["Звук", [["dac","usb","USB-ЦАП"],["hifi","hifi","Hi-Fi"],["eq","eq","Эквалайзер"]]],
-  ["Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
+  ["Источники", [["bt","bt","Bluetooth"],["music","radio","Эфир"],["cloud","cloud","Nextcloud Music"],["yandex","cloud","Яндекс Музыка"],["smb","folder","SMB / NAS"],["webdav","cloud","WebDAV"]]],
   ["Интерфейс", [["display","display","Экран плеера"]]],
   ["Система", [["modules","inputs","Модули"],["updates","link","Обновления"],["system","diagnostic","Система и копии"],["access","lock","Доступ"],["integrations","link","Интеграции"],["diagnostics","diagnostic","Диагностика"]]],
 ];
@@ -2151,6 +2154,7 @@ function settingsIndex(s) {
     eq: out.equalizer?.active?"8 полос · включён":"8 полос и пресеты",
     bt: [bt.connected_device?.name || (bt.connected?"Подключено":"Сопряжение и кодеки"), bluetoothCodecLabel(bt.codec)].filter(Boolean).join(" · "),
     music:s.music?.active?s.music.label:"Радио, подкасты, входы и будильник",
+    yandex:s.yandex?.configured?"Подключено · открыть музыку":"Войти по коду устройства",
     cloud:s.nextcloud.configured?(s.nextcloud.status==="online"?"Подключено":"Проверить подключение"):"Настроить подключение",
     webdav:!s.webdav?.configured?"Облачная папка":s.webdav.status==="online"?"Подключено":s.webdav.status==="error"?"Проверить подключение":"Папка сохранена",
     smb:s.smb?.mounted?"Подключено":"Сетевая папка",
@@ -2160,7 +2164,7 @@ function settingsIndex(s) {
   };
   return `<nav id="settings-index" aria-label="Разделы настроек">${settingsGroups.map(([group,items])=>`
     <div><h2 class="eyebrow">${group}</h2><div class="setting-list">${items.filter(([id])=>moduleEnabled(id)&&(id!=="webdav"||s.webdav)).map(([id,glyph,label])=>`
-      <button class="setting-row" data-action="${id==="music"?"music-open":["modules","system","updates"].includes(id)?"manage":"settings-open"}" data-panel="${id}">
+      <button class="setting-row" data-action="${id==="yandex"?"yandex":id==="music"?"music-open":["modules","system","updates"].includes(id)?"manage":"settings-open"}" data-panel="${id}">
         <span class="card-icon">${icon(glyph)}</span><span><strong>${label}</strong><small>${esc(hints[id])}</small></span>${icon("chevron")}
       </button>`).join("")}</div></div>`).join("")}</nav>`;
 }
@@ -2897,10 +2901,12 @@ document.addEventListener("click", async (event) => {
         break;
       case "settings-back": openPanel(""); break;
       case "library-choose": chooseLibrary(); break;
+      case "yandex": openYandex(); break;
       case "library-close": $("#library-chooser").close(); break;
       case "library-pick":
         $("#library-chooser").close();
-        if (button.dataset.id==="queue") await setSourceMode("nextcloud");
+        if(button.dataset.id==="yandex") openYandex();
+        else if (button.dataset.id==="queue") await setSourceMode("nextcloud");
         else { setLibrarySource(button.dataset.id); showView("library"); }
         break;
       case "podcast": await podcasts(button); break;
@@ -3569,3 +3575,78 @@ function showNetworkState() {
 window.addEventListener("offline", showNetworkState);
 window.addEventListener("online", showNetworkState);
 showNetworkState();
+
+function openYandex() {
+  const d=$("#manage-dialog");
+  const button=(op,label,i="")=>`<button class="button small" data-ym="${op}" data-i="${i}">${esc(label)}</button>`;
+  d.innerHTML=`<div class="card-head"><h2>Яндекс Музыка</h2>${button("close","Закрыть")}</div>
+    <div class="ym-tools"></div><p role="status" aria-live="polite"></p><div class="ym-results"></div>`;
+  const tools=d.querySelector(".ym-tools"),msg=d.querySelector("[role=status]"),results=d.querySelector(".ym-results");
+  let page={},request={},busy=false;
+  d.onchange=null;
+  d.showModal();
+  d.scrollTop=0;
+  function account(data) {
+    results.replaceChildren();
+    tools.innerHTML=data.configured?`
+      <div class="ym-line"><input aria-label="Поиск в Яндекс Музыке" placeholder="Трек или исполнитель" maxlength="200" type="search">${button("search","Найти")}</div>
+      <div class="ym-line">${button("likes","Мне нравится")}${button("playlists","Плейлисты")}${button("logout","Выйти")}</div>`:
+      `<p>Войдите на сайте Яндекса. Для полных треков нужна подписка. Используется неофициальный клиент.</p>${button("begin","Получить код")}`;
+    msg.textContent=data.error||"";
+    if(data.code) {
+      const link=document.createElement("a");
+      link.target="_blank"; link.rel="noopener noreferrer"; link.href=data.url;
+      link.textContent="Открыть Яндекс";
+      results.innerHTML='<p>Введите код <strong>'+esc(data.code)+'</strong> и подтвердите вход.</p>'+
+        button("finish","Проверить вход");
+      results.prepend(link);
+    }
+  }
+  async function load(body) {
+    if(busy) return;
+    busy=true;
+    msg.textContent="Загрузка…";
+    try {
+      page=await api("/api/yandex",body?{method:"POST",body}:undefined);
+      if(!tools.isConnected || !d.open) return;
+      msg.textContent="";
+      if("configured" in page) {
+        account(page);
+        if(page.code && body?.action==="finish") msg.textContent="Ожидаем подтверждения. Повторите проверку через "+page.interval+" с.";
+        return;
+      }
+      request=body;
+      const tracks=page.items||[];
+      results.innerHTML=(page.playlists||[]).map((p,i)=>button("playlist",p.title,i)).join("")+
+        (tracks.length?button("play","Воспроизвести страницу",0):"")+
+        tracks.map((t,i)=>`<div class="ym-song">
+          <button data-ym="play" data-i="${i}" aria-label="Воспроизвести ${esc(t.title)}">
+            <span class="ym-cover">${coverMarkup(t.cover_art,100,t.title)}</span>
+            <span><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></span></button>
+          ${t.album_id?button("album","Альбом",i):""}${button("add","+ Очередь",i)}</div>`).join("")+
+        '<div class="ym-line">'+(request.page?button("prev","Назад"):"")+(page.more?button("next","Далее"):"")+'</div>';
+      if(!tracks.length && !page.playlists?.length) msg.textContent="Нет доступных записей";
+      d.scrollTop=0;
+    } catch(e) { msg.textContent=e.message; page={}; results.replaceChildren(); }
+    finally { busy=false; }
+  }
+  d.onkeydown=e=>{if(e.key==="Enter" && e.target.matches('input[type="search"]')) tools.querySelector("[data-ym=search]").click();};
+  d.onclick=e=>{
+    const b=e.target.closest("[data-ym]");
+    if(!b) return;
+    const action=b.dataset.ym,i=Number(b.dataset.i);
+    if(action==="close") return d.close();
+    if(busy) return;
+    if(action==="logout" && !confirm("Выйти из Яндекс Музыки на Vega и остановить её треки?")) return;
+    if(action==="play") { d.close(); return playTracksNow(page.items,i); }
+    if(action==="add") return queueTrack(page.items[i],"append");
+    if(action==="prev"||action==="next") return load({...request,page:(request.page||0)+(action==="next"?1:-1)});
+    const body={action,page:0};
+    if(action==="playlist") body.id=page.playlists[i].id;
+    if(action==="album") body.id=page.items[i].album_id;
+    if(action==="search") body.query=tools.querySelector("input").value.trim();
+    load(body);
+  };
+  d.onclose=()=>{d.onkeydown=null;d.onclose=null;};
+  load();
+}

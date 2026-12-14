@@ -73,6 +73,7 @@ android/src/eu/vega109/app/AmbientScreen.java
 android/src/eu/vega109/app/BiometricLogin.java
 android/src/eu/vega109/app/ConsolePanel.java
 android/src/eu/vega109/app/AppUpdate.java
+android/src/eu/vega109/app/YandexPanel.java
 android/src/eu/vega109/app/ReleaseVersion.java
 android/src/eu/vega109/app/DeviceScreen.java
 android/src/eu/vega109/app/DiscoveryAddress.java
@@ -122,6 +123,7 @@ backend/tests/test_sources.py
 backend/tests/test_ota.py
 backend/tests/test_web.py
 backend/tests/test_webdav.py
+backend/tests/test_yandex.py
 backend/vega/__init__.py
 backend/vega/__main__.py
 backend/vega/app.py
@@ -160,6 +162,7 @@ backend/vega/streaming.py
 backend/vega/upgrade.py
 backend/vega/web.py
 backend/vega/webdav.py
+backend/vega/yandex.py
 dist/vega-ldac-pipewire-1.6.9-arm64.tgz
 frontend/app.js
 frontend/fonts/arimo-400.ttf

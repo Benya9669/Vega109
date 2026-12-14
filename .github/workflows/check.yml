@@ -22,7 +22,7 @@ jobs:
           java-version: '17'
       - name: Verify server, installer and remote
         run: |
-          python -m pip install pytest aiohttp mutagen pillow
+          python -m pip install pytest aiohttp mutagen pillow requests typing-extensions
           python -m compileall -q backend packaging scripts
           python -m pytest
           node --check frontend/app.js
@@ -37,8 +37,13 @@ jobs:
           bash android/build.sh
           mkdir -p out
           cp dist/vega-109-android.apk scripts/install-board.ps1 out/
-          python scripts/release.py --out out --apk out/vega-109-android.apk
+          python scripts/release.py --with-yandex --out out --apk out/vega-109-android.apk
           python scripts/bundle.py out/vega-*.tar.gz --out out
+          mkdir -p "$RUNNER_TEMP/vega-client"
+          tar -xzf out/vega-*.tar.gz -C "$RUNNER_TEMP/vega-client" --wildcards '*/backend/vega/yandex_music-*.whl'
+          export PYTHONPATH="$(find "$RUNNER_TEMP/vega-client" -name 'yandex_music-*.whl' -print -quit)"
+          python -c "import yandex_music"
+          python -m pytest backend/tests/test_yandex.py
           cd out
           sha256sum vega-109-android.apk > vega-109-android.apk.sha256
           sha256sum -c *.sha256
@@ -100,7 +105,7 @@ jobs:
       - name: Package server, installer and Armbian overlay
         run: |
           cp dist/vega-109-android.apk scripts/install-board.ps1 out/
-          python scripts/release.py --out out --apk out/vega-109-android.apk --update-key out/vega-update.pub
+          python scripts/release.py --with-yandex --out out --apk out/vega-109-android.apk --update-key out/vega-update.pub
           python scripts/bundle.py out/vega-*.tar.gz --out out
           cd out
           sha256sum vega-109-android.apk > vega-109-android.apk.sha256

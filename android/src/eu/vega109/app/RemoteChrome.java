@@ -98,7 +98,7 @@ final class RemoteChrome {
     }
 
     static String libraryName(String source) {
-        return "webdav".equals(source)?"WebDAV":"podcast".equals(source)?"Подкасты":"usb".equals(source)?"USB":"smb".equals(source)?"SMB":"Nextcloud";
+        return "yandex".equals(source)?"Яндекс Музыка":"webdav".equals(source)?"WebDAV":"podcast".equals(source)?"Подкасты":"usb".equals(source)?"USB":"smb".equals(source)?"SMB":"Nextcloud";
     }
 
     static LinearLayout card(MainActivity a, LinearLayout host, String title, String subtitle, String icon) {

@@ -56,6 +56,8 @@ final class SettingsDirectory {
         smbRow=inputs.getChildAt(inputs.getChildCount()-1);
         dav = row(inputs,"cloud","WebDAV","Облачная папка",webdav);
         davRow = inputs.getChildAt(inputs.getChildCount()-1);
+        if(a.state().has("yandex") && a.moduleEnabled("yandex"))
+            row(inputs,"cloud","Яндекс Музыка","Вход, поиск и плейлисты",null);
         row(group("Интерфейс"),"display","Экран плеера","Подсветка, затухание и ночной режим",display);
         LinearLayout system = group("Система");
         row(system,"inputs","Модули","Выбор источников и служб",null);
@@ -113,6 +115,7 @@ final class SettingsDirectory {
         arrow.setImageDrawable(RemoteChrome.drawable(a,"chevron",17,MUTED));
         row.addView(arrow,a.dp(17),a.dp(17));
         row.setOnClickListener(v->{
+            if("Яндекс Музыка".equals(title)) { new YandexPanel(a).show(); return; }
             if("Быстрая настройка".equals(title)) {
                 String[] steps={"1. Подключите USB-ЦАП","2. Выберите источники","3. Проверьте звук"};
                 new android.app.AlertDialog.Builder(a).setTitle(title).setItems(steps,(d,i)->{

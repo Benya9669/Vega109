@@ -159,6 +159,8 @@ final class ConsolePanel {
 
     void library() {
         begin("Медиатека");
+        if(a.state().has("yandex") && a.moduleEnabled("yandex"))
+            key("Яндекс Музыка",()->{dialog.dismiss(); new YandexPanel(a).show();});
         String[] icons={"queue","cloud","folder","folder","cloud"};
         String[] choices={"Текущая очередь","Nextcloud Music","SMB / NAS","USB-накопитель","WebDAV"};
         for(int i=0;i<choices.length;i++) {
@@ -605,9 +607,9 @@ final class ConsolePanel {
         outer.addView(panel);
         box=panel;
         note("Процент от общей громкости. При громкости 40% и уровне 75% выход составит 30%. Ноль отключает звук источника.");
-        String[] sources={"nextcloud","smb","usb","bluetooth","radio","airplay","dlna","spotify","podcast","webdav"};
-        String[] names={"Nextcloud","SMB","USB","Bluetooth","Интернет-радио","AirPlay","DLNA","Spotify Connect","Подкасты","WebDAV"};
-        EditText[] fields=new EditText[levels.has("webdav")?sources.length:levels.has("podcast")?sources.length-1:sources.length-2];
+        String[] sources={"nextcloud","smb","usb","bluetooth","radio","airplay","dlna","spotify","podcast","webdav","yandex"};
+        String[] names={"Nextcloud","SMB","USB","Bluetooth","Интернет-радио","AirPlay","DLNA","Spotify Connect","Подкасты","WebDAV","Яндекс Музыка"};
+        EditText[] fields=new EditText[levels.has("yandex")?sources.length:levels.has("webdav")?10:levels.has("podcast")?9:8];
         for(int i=0;i<fields.length;i++) {
             if (!a.moduleEnabled(sources[i])) continue;
             fields[i]=field(names[i]+" · %",String.valueOf(levels.optInt(sources[i],100)));

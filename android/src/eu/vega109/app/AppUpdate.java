@@ -100,7 +100,30 @@ final class AppUpdate {
         return out.toString("UTF-8");
     }
 
+    private static String cachedVersion="",cachedTarget="";
+    private static boolean cachedTesting;
+    private static long expires;
+
     private String latest(boolean testing) throws Exception {
+        String current=version();
+        if(current.equals(cachedVersion) && testing==cachedTesting && android.os.SystemClock.elapsedRealtime()<expires)
+            return cachedTarget;
+        String next;
+        try {
+            next=ReleaseVersion.fromFeed(text("https://github.com/"+REPO+"/releases.atom",512*1024),current,testing);
+            if(!next.isEmpty() && !text("https://github.com/"+REPO+"/releases/download/v"+next+"/"+APK+".sha256",256)
+                    .trim().matches("[a-f0-9]{64}  vega-109-android[.]apk")) throw new IOException("Missing APK checksum");
+        } catch(IOException | IllegalArgumentException e) {
+            next=latestApi(testing);
+        }
+        cachedVersion=current;
+        cachedTesting=testing;
+        cachedTarget=next;
+        expires=android.os.SystemClock.elapsedRealtime()+60000;
+        return next;
+    }
+
+    private String latestApi(boolean testing) throws Exception {
         JSONArray rows=new JSONArray(text("https://api.github.com/repos/"+REPO+"/releases?per_page=50",2*1024*1024));
         String current=version(), best=current;
         for(int i=0;i<rows.length();i++) {

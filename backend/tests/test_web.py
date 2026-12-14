@@ -174,7 +174,7 @@ async def _run(tmp_path: Path):
                     control.assert_awaited_with({"action":"rollback","version":"1.0.0-rc19"})
         modules = await (await client.get("/api/modules")).json()
         rows = {r["id"]:r for r in modules["items"]}
-        assert rows["nextcloud"]["installed"] and rows["tidal"]["pending"]
+        assert rows["nextcloud"]["installed"] and rows["yandex"]["installed"] and "tidal" not in rows
         change = {"action":"modules","previous":modules["disabled"],"changes":{"radio":False}}
         assert (await client.post("/api/modules", json=change)).status == 403
         for changes in ({"radio":1}, {"tidal":True}, {"unknown":True}, {}):

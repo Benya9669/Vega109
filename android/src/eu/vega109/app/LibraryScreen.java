@@ -139,7 +139,7 @@ final class LibraryScreen {
     private Page page = new Page(Catalog.TRACKS, "", Catalog.TRACKS.label);
     private boolean files, usb, dav, hasDav;
     private String davRevision="";
-    private Button davButton,davIndex,airButton;
+    private Button davButton,davIndex,airButton,ymButton;
     private String usbRevision="";
     private Button usbButton, usbIndex, smbIndex, cloudIndex;
     private boolean opened;
@@ -392,6 +392,7 @@ final class LibraryScreen {
         smbButton=activity.button("SMB",()->openCatalog(Catalog.SMB_FOLDER));
         localButton=activity.button("МОЯ\nМУЗЫКА",()->openCatalog(Catalog.HISTORY));
         davButton=activity.button("WEBDAV",()->openCatalog(Catalog.DAV_FOLDER));
+        ymButton=activity.button("Я.МУЗЫКА",()->new YandexPanel(activity).show());
         airButton=activity.button("ЭФИР",()->new ConsolePanel(activity).music());
         layoutSources(object(activity.state(),"webdav").optBoolean("configured"));
         sources.setPadding(0,0,0,activity.dp(14));
@@ -508,15 +509,16 @@ final class LibraryScreen {
 
     private void layoutSources(boolean configured) {
         hasDav=configured;
-        boolean split=configured && activity.getResources().getConfiguration().screenWidthDp<640;
+        boolean ym=activity.state().has("yandex") && activity.moduleEnabled("yandex");
+        boolean split=(configured||ym) && activity.getResources().getConfiguration().screenWidthDp<640;
         localButton.setText(configured?"МОЯ МУЗЫКА":"МОЯ\nМУЗЫКА");
         sources.removeAllViews();
         LinearLayout row=activity.row();
         sources.addView(row);
-        for(Button b:new Button[]{nextcloudButton,smbButton,usbButton,davButton,localButton,airButton}) {
+        for(Button b:new Button[]{nextcloudButton,smbButton,usbButton,davButton,ymButton,localButton,airButton}) {
             if(b.getParent()!=null) ((LinearLayout)b.getParent()).removeView(b);
-            if(b==davButton && !configured) continue;
-            if(split && b==davButton) {
+            if((b==davButton && !configured)||(b==ymButton && !ym)) continue;
+            if(split && row.getChildCount()==3 && sources.getChildCount()==1) {
                 row=activity.row();
                 row.setPadding(0,activity.dp(6),0,0);
                 sources.addView(row);
@@ -1395,7 +1397,7 @@ final class LibraryScreen {
                     String album = entry.data.optString("album", "");
                     description = artist.isEmpty()?album:artist;
                     String source=entry.data.optString("source");
-                    if (queue && ("smb".equals(source) || "usb".equals(source) || "podcast".equals(source) || "webdav".equals(source))) {
+                    if (queue && ("yandex".equals(source) || "smb".equals(source) || "usb".equals(source) || "podcast".equals(source) || "webdav".equals(source))) {
                         description = (description.isEmpty() ? "" : description + " · ") + RemoteChrome.libraryName(source);
                     }
                     break;

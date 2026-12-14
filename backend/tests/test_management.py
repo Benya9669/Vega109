@@ -154,3 +154,20 @@ def test_module_install_is_additive_and_recovers(tmp_path, monkeypatch, failure)
     assert phases == ["refresh","packages"] + ([] if failure=="packages" else ["setup"])
     assert modules.read_text().strip() == ("VEGA_MODULES=core,mdns" if failure else "VEGA_MODULES=core,mdns,mqtt")
     assert disabled.read_text().strip() == ("VEGA_DISABLED=mqtt,radio" if failure else "VEGA_DISABLED=radio")
+
+def test_release_feed_works_without_api_and_caches(monkeypatch):
+    from vega import upgrade
+    feed = (b"<id>tag:github.com,2008:Repository/12/v1.0.1</id>"
+            b"<id>tag:github.com,2008:Repository/12/v1.0.2-rc2</id>")
+    urls = []
+    def fetch(url,limit):
+        assert url.startswith("https://github.com/Benya9669/Vega109/")
+        urls.append(url)
+        return feed if url.endswith(".atom") else b"x"*64
+    monkeypatch.setattr(upgrade,"__version__","1.0.0")
+    monkeypatch.setattr(upgrade,"_fetch",fetch)
+    monkeypatch.setattr(upgrade,"_release_cache",{})
+    assert upgrade.releases(False)["latest"] == "1.0.1"
+    assert upgrade.releases(False)["latest"] == "1.0.1"
+    assert upgrade.releases(True)["latest"] == "1.0.2-rc2"
+    assert len(urls)==4 and urls[-1].endswith("/v1.0.2-rc2/vega-1.0.2-rc2.tar.gz.sig")

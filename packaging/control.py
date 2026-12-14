@@ -18,7 +18,7 @@ import time
 ETC = Path("/etc/vega")
 FLAGS = ETC / "disabled.conf"
 ANNOUNCE = Path("/etc/avahi/services/vega.service")
-BASE = {"nextcloud","usb","webdav","radio","podcast","spotify","convolution"}
+BASE = {"yandex","nextcloud","usb","webdav","radio","podcast","spotify","convolution"}
 OPTIONAL = {"bluetooth","smb","airplay","dlna","ldac","mdns","panel","mqtt","oled"}
 
 

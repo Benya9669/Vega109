@@ -7,11 +7,12 @@ import hashlib
 import io
 from pathlib import Path
 import tarfile
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(destination: Path, apk: Path, update_key: Path | None = None) -> None:
+def build(destination: Path, apk: Path, update_key: Path | None = None, *, with_yandex: bool = False) -> None:
     version = re.search(r'__version__ = "([0-9.]+(?:-rc[0-9]+)?)"', (ROOT / "backend/vega/__init__.py").read_text("utf8"))
     prefix = "vega-" + version[1]
     destination.mkdir(parents=True, exist_ok=True)
@@ -32,9 +33,20 @@ def build(destination: Path, apk: Path, update_key: Path | None = None) -> None:
                 ".jks", ".env", ".key", ".p12", ".pem", ".sqlite", ".pyc"}:
             raise ValueError(name)
         data = path.read_bytes()
-        if path.suffix not in {".tgz", ".png", ".apk", ".ttf"}:
+        if path.suffix not in {".tgz", ".png", ".apk", ".ttf", ".whl"}:
             data = data.replace(b"\r\n", b"\n")
         expected[prefix + "/" + name] = data
+    if with_yandex:
+        # Keep the original, unmodified LGPL wheel (including its license) replaceable.
+        wheel = "backend/vega/yandex_music-3.2.3-py3-none-any.whl"
+        url = "https://files.pythonhosted.org/packages/74/be/b25c5d5cf1431f1178388b92b830a3081b8cf18b7a4e0a3766ae110e1dc0/" + Path(wheel).name
+        with urlopen(url, timeout=45) as response:
+            payload = response.read(4 * 1024 * 1024)
+        if hashlib.sha256(payload).hexdigest() != "37192752218fbab98575990ce2b108f86afa8ea3fa33bb29a60e7e7b4f8eb2f0":
+            raise ValueError("Invalid yandex-music dependency")
+        expected[prefix + "/" + wheel] = payload
+        manifest = prefix + "/packaging/files.txt"
+        expected[manifest] = expected[manifest].rstrip(b"\n") + b"\n" + wheel.encode() + b"\n"
     if update_key and apk.name == "vega-109-android.apk":
         expected[prefix + "/backend/vega/remote.apk"] = expected[prefix + "/dist/" + apk.name]
         manifest = prefix + "/packaging/files.txt"
@@ -61,5 +73,6 @@ if __name__ == "__main__":
     parser.add_argument("--out",type=Path,default=ROOT / "dist")
     parser.add_argument("--apk",type=Path,required=True)
     parser.add_argument("--update-key", type=Path)
+    parser.add_argument("--with-yandex",action="store_true")
     args = parser.parse_args()
-    build(args.out,args.apk,args.update_key)
+    build(args.out,args.apk,args.update_key,with_yandex=args.with_yandex)

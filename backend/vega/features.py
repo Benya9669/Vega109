@@ -6,18 +6,15 @@ import json
 from pathlib import Path
 
 SOCKET = Path("/run/vega-control.sock")
-CORE = {"nextcloud", "webdav", "radio", "podcast", "usb", "spotify", "convolution"}
+CORE = {"yandex", "nextcloud", "webdav", "radio", "podcast", "usb", "spotify", "convolution"}
 LABELS = {
-    "nextcloud":"Nextcloud Music", "smb":"SMB / NAS", "usb":"USB-накопители",
+    "yandex":"Яндекс Музыка", "nextcloud":"Nextcloud Music", "smb":"SMB / NAS", "usb":"USB-накопители",
     "webdav":"WebDAV", "radio":"Интернет-радио", "podcast":"Подкасты",
     "bluetooth":"Bluetooth", "ldac":"Декодер LDAC", "airplay":"AirPlay",
     "dlna":"DLNA · приёмник", "spotify":"Spotify Connect", "convolution":"Коррекция помещения",
     "mdns":"Поиск Vega в сети", "oled":"OLED SSD1306", "panel":"Панель GPIO / TFT",
     "mqtt":"Home Assistant · MQTT",
 }
-FUTURE = {"yandex":("Яндекс Музыка","Интеграция пока недоступна · используйте Bluetooth"),
-          "qobuz":("Qobuz","Нет интеграции Qobuz Connect"),
-          "tidal":("TIDAL","Нет интеграции TIDAL Connect")}
 
 
 KIT = Path("/opt/vega/modules/packaging/add-module.sh")
@@ -95,7 +92,7 @@ def catalogue(app) -> dict:
             reason = "Требуется настройка оборудования" if key != "mqtt" else "Укажите брокер и ключ пульта"
         if key == "convolution":
             reason = "Только в режиме параметрического EQ" if installed else "Установите проверенный импульс room.wav"
-        group = ("Медиатека" if key in {"nextcloud","smb","usb","webdav","radio","podcast"} else
+        group = ("Медиатека" if key in {"yandex","nextcloud","smb","usb","webdav","radio","podcast"} else
                  "Приём звука" if key in {"bluetooth","ldac","airplay","dlna","spotify"} else
                  "Оборудование и сеть")
         available = installable(key, cfg)
@@ -106,8 +103,6 @@ def catalogue(app) -> dict:
         rows.append({"id": key, "title": title, "installed": installed, "installable":available,
                      "enabled": cfg.enabled(key), "group": group, "locked": key == "ldac" and bool(reason),
                      "reason": reason or ("" if installed or available else "Установите через TUI")})
-    rows.extend({"id": key, "title": title, "installed": False, "enabled": False,
-                 "reason": reason, "pending": True, "group": "В разработке"} for key,(title,reason) in FUTURE.items())
     return {"items": rows, "managed": SOCKET.is_socket(), "disabled": sorted(cfg.disabled),
             "power": Path("/etc/vega/allow-power").is_file(), "job":installation()}
 

@@ -17,6 +17,7 @@ from . import __version__, features, hifi, probe, webdav
 from .oled import Display
 from .radio_directory import Directory
 from .podcasts import Podcasts
+from .yandex import YandexMusic
 from .inputs import Inputs, station
 from .listening import Listening, alarm_time, claim_alarm
 from .audio import EQ_SINK, EQ_FREQS, EQ_GAIN_MAX, EQ_GAIN_MIN, FORMAT_ALSA, RATES, PipeWireAudio
@@ -116,6 +117,7 @@ class VegaApp:
             if not config.enabled(receiver):
                 self.inputs.available[receiver] = False
         self.radio_directory = Directory()
+        self.yandex = YandexMusic(self.state.dir/"yandex.json",self.state.secret)
         self.podcasts = Podcasts(self.state.dir / "podcasts.sqlite3")
         self.listening = Listening()
         self._submissions: set[asyncio.Task] = set()
@@ -313,6 +315,8 @@ class VegaApp:
     async def _stream_url(self, track: Track) -> str:
         if track.source in features.LABELS and not self.config.enabled(track.source):
             raise ApiError("Источник отключён в разделе «Модули»", 409)
+        if track.source == "yandex":
+            return f"http://127.0.0.1:{self.config.port}{self.yandex.stream_path(track.id)}"
         if track.source == "webdav":
             path = self.webdav.stream_path(track.id)
             return f"http://127.0.0.1:{self.config.port}{path}"
@@ -1121,6 +1125,9 @@ class VegaApp:
             if (song.source in ("smb", "nextcloud", "podcast") or
                     (song.source == "usb" and self.usb.configured and song.id.startswith(self.usb.volume.prefix))):
                 await asyncio.to_thread(self.collection.save, self.scope(song.source), [song.to_json()], "played")
+            elif song.source == "yandex" and self.yandex.scope:
+                self.yandex.resolve(song.id)
+                await asyncio.to_thread(self.collection.save,self.yandex.scope,[song.to_json()],"played")
             elif song.source == "webdav" and self.webdav.configured:
                 try:
                     self.webdav.resolve(song.id)
@@ -1404,6 +1411,8 @@ class VegaApp:
         if not tracks:
             raise ApiError("Пустой список треков")
         for track in tracks:
+            if track.source == "yandex":
+                self.yandex.resolve(track.id)
             if track.source == "webdav":
                 self.webdav.resolve(track.id)
         async with self._control_lock, self._library_transition(tracks[max(0, min(index, len(tracks) - 1))]):
@@ -1420,6 +1429,8 @@ class VegaApp:
             return self.player.snapshot()
         async with self._control_lock:
             for track in tracks:
+                if track.source == "yandex":
+                    self.yandex.resolve(track.id)
                 if track.source == "webdav":
                     self.webdav.resolve(track.id)
             if mode == "next" and len(tracks) == 1:
@@ -1708,6 +1719,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
+            "yandex": self.yandex.status() if self.config.enabled("yandex") else {"enabled":False},
             "interruption": {
                 "available": continue_available,
                 "reason": (interruption or {}).get("reason"),
@@ -1782,6 +1794,8 @@ class VegaApp:
 
     # ------------------------------------------------------------------ library
     def scope(self, source: str) -> str:
+        if source == "yandex" and self.config.enabled(source) and self.yandex.scope:
+            return self.yandex.scope
         if source == "webdav":
             if not self.webdav.configured:
                 raise ApiError("Подключите WebDAV", 409)
@@ -1948,6 +1962,13 @@ class VegaApp:
         return ApiError(exc.message, status, hint=exc.hint, code=str(exc.code))
 
     async def cover(self, cover_id: str, size: int) -> tuple[bytes, str]:
+        if cover_id.startswith("ym-art-"):
+            if not self.config.enabled("yandex"):
+                raise ApiError("Яндекс Музыка отключена",409)
+            try:
+                return await self.yandex.cover(cover_id[7:],size),"image/jpeg"
+            except Exception:
+                raise ApiError("Обложка Яндекс Музыки недоступна",404) from None
         if cover_id.startswith("dav-art-"):
             try:
                 return await self.webdav.cover(cover_id[8:], size), "image/jpeg"
@@ -2039,7 +2060,7 @@ class VegaApp:
                 source = self.player.current.source if self.player.current else "nextcloud"
                 proc = getattr(self.player.mpv, "proc", None)
                 activity = "позиция mpv меняется" if position != self.player.position else "позиция mpv не изменилась"
-            names = {"webdav":"WebDAV", "podcast":"Подкасты", "nextcloud":"Nextcloud", "smb":"SMB", "usb":"USB", "bluetooth":"Bluetooth",
+            names = {"yandex":"Яндекс Музыка", "webdav":"WebDAV", "podcast":"Подкасты", "nextcloud":"Nextcloud", "smb":"SMB", "usb":"USB", "bluetooth":"Bluetooth",
                      "airplay":"AirPlay", "dlna":"DLNA", "spotify":"Spotify Connect", "radio":"Радио"}
             result.update(at=int(time.time()), source=names.get(source, "Плеер"), activity=activity,
                           stream=probe.stream_info(self.audio._graph_payload, getattr(proc, "pid", None),
@@ -2105,6 +2126,7 @@ class VegaApp:
             "smb": self.smb.snapshot(),
             "usb": self.usb.snapshot(),
             "webdav": self.webdav.snapshot(),
+            "yandex": self.yandex.status() if self.config.enabled("yandex") else {"enabled":False},
             "queue": {"length": len(self.player.queue), "revision": self.player.revision},
             "notices": self._silence_notices(),
         }
